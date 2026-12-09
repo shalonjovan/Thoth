@@ -18,3 +18,20 @@ indicator definition, frequency/coverage overlap with CPI, geography
 alignment, units, missingness/revision history, sample size, plausible
 lag, confounder/mediator/outcome role. No high-dimensional indiscriminate
 causal discovery.
+
+## External web acquisition (separate path, never official)
+
+When IR identifies data it needs but does not have, it records an
+`acquisition_trigger` and (on opt-in `acquire_external`) Layer 1 runs:
+web search → page fetch → typed extraction (Jev by TypeSafe when
+`TYPESAFE_API_KEY` is set — noul relevance + choice value-kind +
+score source-quality questions against `POST /v1/systemone`; deterministic
+regex extractor otherwise) → corroboration clustering across independent
+domains → noisy-or credibility (cap 0.92, base by domain tier).
+
+Only clusters with ≥3 independent agreeing domains may be cited, always
+labelled "external corroborated estimate (not official data)" and stored
+in `external_observation`, never merged into official observations.
+Known limit: without Jev semantic gating, price-list pages can form
+spurious clusters around individual model prices; the average-stating
+bonus and spread checks mitigate but do not eliminate this.

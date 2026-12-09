@@ -338,6 +338,49 @@ def unified_graph(version: str = "latest"):
         s.close()
 
 
+class AcquireRequest(BaseModel):
+    topic: str
+    geography: str = "ALL_INDIA"
+    period: str | None = None
+    unit_kind: str = "money"
+    keywords: list[str] = []
+    reason: str = "manual API trigger"
+    max_results: int = 6
+
+
+@app.post("/acquire")
+def acquire_ep(body: AcquireRequest, x_thoth_token: str | None = Header(default=None)):
+    """External acquisition trigger (§23 loop): search the web, extract
+    candidates (Jev when TYPESAFE_API_KEY set, else regex), score by
+    corroboration across independent domains. Results are stored as
+    external (unverified) observations — never official data."""
+    _require_token(x_thoth_token)
+    bootstrap()
+    s = get_factory()()
+    try:
+        from thoth.layer1.external import AcquisitionTrigger, ExternalAcquisitionService
+        trig = AcquisitionTrigger(topic=body.topic, geography=body.geography,
+                                  period=body.period, unit_kind=body.unit_kind,
+                                  keywords=body.keywords, reason=body.reason,
+                                  indicator_code="EXTERNAL_" + body.unit_kind.upper(),
+                                  max_results=body.max_results)
+        return ExternalAcquisitionService(s).run(trig)
+    finally:
+        s.close()
+
+
+@app.get("/external/{dataset_code}")
+def external_ep(dataset_code: str):
+    bootstrap()
+    s = get_factory()()
+    try:
+        from thoth.layer1.external import ExternalAcquisitionService
+        return {"dataset_code": dataset_code,
+                "observations": ExternalAcquisitionService(s).observations(dataset_code)}
+    finally:
+        s.close()
+
+
 @app.get("/evals/latest")
 def evals_latest():
     p = Path("evals/latest_results.json")

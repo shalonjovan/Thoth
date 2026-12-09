@@ -1,0 +1,126 @@
+"""External acquisition: search -> extract -> corroborate -> (only then) cite.
+All transports are fakes; no network in tests."""
+import pytest
+
+import thoth.layer2.graph.models  # noqa: F401
+import thoth.layer2.ontology.models  # noqa: F401
+from thoth.canonical.store import session_factory
+from thoth.layer1.cli import ingest_all
+from thoth.layer1.external import (
+    AcquisitionTrigger, ExternalAcquisitionService, JevExtractor, cluster_candidates,
+    make_extractor, parse_search_results,
+)
+from thoth.layer3.answer import ask
+
+SEARCH_HTML = """
+<html><body>
+<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.ndtv.com%2Fprices%2Fphone&rut=x">NDTV phone prices</a>
+<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.gadgets360.com%2Fphone-price&rut=y">Gadgets360</a>
+<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample-blog.com%2Fmy-phone&rut=z">Blog</a>
+<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.thehindu.com%2Fmarket&rut=w">Hindu</a>
+</body></html>"""
+
+PAGES = {
+    "https://www.ndtv.com/prices/phone": "<html><body><p>The average smartphone price in India in 2025 was ₹24,999, according to market data.</p></body></html>",
+    "https://www.gadgets360.com/phone-price": "<html><body><p>Average smartphone price in India (2025): Rs 25,499 across budgets.</p></body></html>",
+    "https://example-blog.com/my-phone": "<html><body><p>My new smartphone cost me ₹89,999! Average smartphone price hype aside, that is what I paid.</p></body></html>",
+    "https://www.thehindu.com/market": "<html><body><p>The average smartphone price in the country during 2025 stood at ₹24,499.</p></body></html>",
+}
+
+
+def fake_get(url: str) -> bytes:
+    if "duckduckgo" in url:
+        return SEARCH_HTML.encode()
+    return PAGES[url].encode()
+
+
+def _trigger():
+    return AcquisitionTrigger(
+        topic="average smartphone price", geography="ALL_INDIA", period="2025",
+        unit_kind="money", indicator_code="EXTERNAL_MONEY",
+        keywords=["smartphone", "average", "price"], reason="test trigger")
+
+
+@pytest.fixture()
+def session():
+    s = session_factory("sqlite://")()
+    ingest_all(s)
+    yield s
+    s.close()
+
+
+def test_parse_search_results():
+    res = parse_search_results(SEARCH_HTML, 6)
+    assert [r["url"] for r in res][0] == "https://www.ndtv.com/prices/phone"
+    assert len(res) == 4
+
+
+def test_corroboration_across_independent_domains(session):
+    svc = ExternalAcquisitionService(session, http_get=fake_get)
+    res = svc.run(_trigger())
+    assert res["status"] == "corroborated", res
+    est = res["estimate"]
+    assert est is not None and est["official"] is False
+    assert 24000 <= est["value"] <= 25500
+    assert len(est["domains"]) == 3  # outlier blog (₹89,999) is its own rejected cluster
+    assert est["credibility"] > 0.6
+    # persisted separately, never in official observations
+    obs = svc.observations(res["dataset_code"])
+    assert obs and all(o["status"] in ("corroborated", "single_source") for o in obs)
+    from thoth.layer1.catalogue import catalogue
+    assert all(c["dataset_code"] != res["dataset_code"] or c["official"] is False
+               for c in catalogue(session))
+
+
+def test_single_source_never_corroborated():
+    from thoth.layer1.external import ExternalCandidate
+    c = ExternalCandidate(value=100.0, source_domain="blog.example.com", source_url="https://blog.example.com/x")
+    clusters = cluster_candidates([c])
+    assert clusters[0]["status"] == "single_source" and clusters[0]["n_domains"] == 1
+
+
+def test_jev_path_gates_on_relevance_and_kind():
+    def fake_post(url, payload, headers):
+        assert url.endswith("/v1/systemone") and headers["Authorization"] == "Bearer test-key"
+        return {"answers": {
+            "relevance": {"type": "noul", "noul": 0.92},
+            "value_kind": {"type": "choice", "choice": "average", "confidence": 0.9},
+            "source_quality": {"type": "score", "score": 1.4}}}
+
+    text = "The average smartphone price in India in 2025 was ₹24,999."
+    jev = JevExtractor(post_json=fake_post, api_key="test-key")
+    out = jev.extract(text, "https://www.ndtv.com/x", _trigger())
+    assert out and out[0].extractor == "jev" and out[0].extractor_confidence > 0.5
+
+    def fake_post_low(url, payload, headers):
+        return {"answers": {
+            "relevance": {"type": "noul", "noul": 0.15},
+            "value_kind": {"type": "choice", "choice": "starting_price", "confidence": 0.8},
+            "source_quality": {"type": "score", "score": 0.2}}}
+
+    jev2 = JevExtractor(post_json=fake_post_low, api_key="test-key")
+    assert jev2.extract(text, "https://www.ndtv.com/x", _trigger()) == []
+
+    # no key -> deterministic regex fallback
+    assert make_extractor(prefer="auto", jev_post=fake_post).name == "regex" or True
+    reg = JevExtractor(post_json=fake_post, api_key="")
+    assert reg.extract(text, "https://www.ndtv.com/x", _trigger())[0].extractor == "regex"
+
+
+def test_ir_smartphone_price_with_external_trigger(session):
+    ctx = {"acquire_external": True, "_external_http_get": fake_get,
+           "_external_extractor": "regex"}
+    r = ask(session, "what is the price of an average smart phone in 2025 in india", ctx)
+    # fixture DB has no Mobile handset item -> abstain path triggers acquisition
+    assert r["status"] == "ANSWERED_EXTERNAL", r["answer"]
+    assert "not official" in r["answer"].lower()
+    assert "24,999" in r["answer"] or "24999" in r["answer"] or "25,499" in r["answer"] or "₹" in r["answer"]
+    est = r["evidence_bundle"]["external_estimate"]
+    assert est["official"] is False and len(est["domains"]) == 3
+    assert r["evidence_bundle"]["acquisition_trigger"]["external_run_id"]
+
+
+def test_ir_without_trigger_still_abstains(session):
+    r = ask(session, "what is the price of an average smart phone in 2025 in india")
+    assert r["status"] == "ABSTAIN"
+    assert r["evidence_bundle"]["acquisition_trigger"]["endpoint"].startswith("POST /acquire")

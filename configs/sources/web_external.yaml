@@ -1,0 +1,18 @@
+spec_version: "1.0"
+source_code: web_search
+organisation: "Public web (external, unverified)"
+source_name: "Web search acquisition mechanism"
+url: ""
+access_method: web_search
+licence: "source-page terms apply per page"
+trust_status: external_unverified
+dataset_code: web_external_observations
+dataset_title: "External web observations (per-topic datasets created on acquisition)"
+description: "Mechanism spec for the external collection path: IR trigger -> web search -> typed extraction (Jev when TYPESAFE_API_KEY set, else regex) -> corroboration clustering -> credibility scoring. Per-topic datasets are created as web_<topic> with official=false. Estimates are capped at 0.92 credibility and never promoted to official."
+domain: external
+frequency: irregular
+geography_level: country
+update_schedule: "on-demand (triggered)"
+endpoint: ""
+official: false
+validation: []

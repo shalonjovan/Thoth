@@ -21,7 +21,7 @@ textarea{width:100%;min-height:64px;border:1px solid var(--line);border-radius:8
 .chips{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.6rem}
 .chips button{border:1px solid var(--line);background:var(--chip);border-radius:999px;padding:.2rem .7rem;font-size:.8rem;cursor:pointer}
 .badge{display:inline-block;padding:.15rem .6rem;border-radius:999px;font-size:.75rem;font-weight:600;color:#fff}
-.badge.ANSWERED{background:var(--ok)} .badge.CLARIFY{background:var(--warn)} .badge.ABSTAIN{background:var(--bad)}
+.badge.ANSWERED{background:var(--ok)} .badge.ANSWERED_EXTERNAL{background:var(--warn)} .badge.CLARIFY{background:var(--warn)} .badge.ABSTAIN{background:var(--bad)}
 .answer-text{font-size:1.05rem;line-height:1.55;white-space:pre-wrap;margin:.6rem 0 0}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem} @media(max-width:860px){.grid{grid-template-columns:1fr}}
 h3{margin:.2rem 0 .6rem;font-size:.95rem} h3 small{color:var(--muted);font-weight:400}
@@ -56,7 +56,7 @@ details{margin-top:.4rem} summary{cursor:pointer;font-weight:600;font-size:.9rem
     <div class="card">
       <textarea id="q" placeholder="Ask, e.g. What was the CPI inflation for All India in October 2026?"></textarea>
       <div style="margin-top:.5rem"><button class="btn" id="askBtn">Ask</button>
-      <button class="btn secondary" id="yoyBtn" title="Resolve measure ambiguity explicitly">Assume YoY inflation</button></div>
+      <button class="btn secondary" id="yoyBtn" title="Resolve measure ambiguity explicitly">Assume YoY inflation</button> <button class="btn secondary" id="extBtn" title="If official data is missing, trigger Layer-1 web acquisition and cite only corroborated external estimates">Fetch external estimate</button></div>
       <div class="chips" id="chips"></div>
     </div>
     <div id="result" class="hidden">
@@ -71,6 +71,7 @@ details{margin-top:.4rem} summary{cursor:pointer;font-weight:600;font-size:.9rem
         <div class="card"><h3>Evidence <small>— observations behind every number</small></h3><div id="evidenceDiv">—</div></div>
         <div class="card"><h3>Calculations &amp; sources</h3><div id="calcDiv">—</div></div>
         <div class="card"><h3>Graph evidence <small>— relation ≠ evidence status</small></h3><div id="graphDiv">—</div></div>
+        <div class="card hidden" id="externalCard"><h3>External estimate <small>— web-acquired, unverified, never official</small></h3><div id="externalDiv">—</div></div>
         <div class="card"><h3>Validation</h3><div id="validDiv">—</div></div>
       </div>
     </div>
@@ -90,17 +91,18 @@ const EXAMPLES=["What was the CPI index and inflation for All India, Combined se
 "Which CPI divisions have a statistically supported contemporaneous association with All India headline CPI?",
 "What was CPI for Karnataka in October 2026?"];
 const chips=document.getElementById('chips');
-EXAMPLES.forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>{document.getElementById('q').value=e;doAsk();};chips.appendChild(b);});
+EXAMPLES.forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>{document.getElementById('q').value=e;doAsk(false,false);};chips.appendChild(b);});
 let lastQuestion="";
-async function doAsk(yoy){
+async function doAsk(yoy, acquire){
   const q=document.getElementById('q').value.trim(); if(!q)return; lastQuestion=q;
-  const body={question:q}; if(yoy)body.context={measurement:"YOY_INFLATION"};
+  const body={question:q}; body.context={}; if(yoy)body.context.measurement='YOY_INFLATION'; if(acquire)body.context.acquire_external=true;
   const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const j=await r.json(); renderAnswer(j);
 }
-document.getElementById('askBtn').onclick=()=>doAsk(false);
-document.getElementById('yoyBtn').onclick=()=>doAsk(true);
-document.getElementById('q').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))doAsk(false);});
+document.getElementById('askBtn').onclick=()=>doAsk(false,false);
+document.getElementById('yoyBtn').onclick=()=>doAsk(true,false);
+document.getElementById('extBtn').onclick=()=>doAsk(false,true);
+document.getElementById('q').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))doAsk(false,false);});
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function renderAnswer(j){
   document.getElementById('result').classList.remove('hidden');
@@ -129,6 +131,10 @@ function renderAnswer(j){
     '<table><tr><th>Edge</th><th>Relation</th><th>Evidence status</th><th>Lag</th><th>Claim allowed</th></tr>'+
     ge.map(e=>'<tr><td>'+esc(e.source)+' → '+esc(e.target)+'</td><td>'+esc(e.relation_type)+'</td><td>'+esc(e.evidence_status||'structural')+'</td><td>'+esc(((e.properties||{}).lag||{}).value??'—')+'</td><td>'+esc(e.causal_claim_allowed)+'</td></tr>').join('')+'</table>'
     :'<span class="muted">No graph evidence used for this answer.</span>';
+  const ext=ev.external_estimate, extCard=document.getElementById('externalCard');
+  if(ext){extCard.classList.remove('hidden');
+    document.getElementById('externalDiv').innerHTML='<p><b>'+esc(ext.value)+' '+esc(ext.unit||'')+'</b> — credibility '+esc(ext.credibility)+' / 1.00 · '+esc(ext.domains.length)+' independent sources</p><pre>'+esc(ext.domains.join(', '))+'</pre><p class="muted">External web estimate — lower credibility than official statistics. Stored separately, never merged into official data.</p>';}
+  else extCard.classList.add('hidden');
   const cv=ev.claim_validation||{};
   document.getElementById('validDiv').innerHTML='<p>'+(cv.valid?'✅ Claim &amp; number validation passed':'⚠️ Issues: '+esc((cv.issues||[]).join('; ')))+'</p>'+
     '<p class="muted">Parsed: intent='+esc(parsed.intent||'')+', measure='+esc(parsed.measurement||'')+', geography='+esc(parsed.geography_code||'')+', category='+esc(parsed.category_code||'')+', sector='+esc(parsed.sector||'')+'</p>';

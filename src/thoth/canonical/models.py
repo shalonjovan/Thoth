@@ -225,3 +225,44 @@ class DatasetRelation(Base):
     method: Mapped[str] = mapped_column(String(128), default="")
     confidence: Mapped[float] = mapped_column(Float, default=1.0)
     evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ExternalObservation(Base):
+    """Web-acquired candidate observation (§ external collection path).
+
+    Deliberately separate from Observation: official and external data never
+    mix. External rows always carry credibility + corroboration metadata
+    and are labelled unverified in every answer that cites them."""
+    __tablename__ = "external_observation"
+    ext_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_id)
+    run_id: Mapped[str] = mapped_column(String(64), index=True)
+    dataset_code: Mapped[str] = mapped_column(String(128), index=True)  # web_<topic_slug>
+    topic: Mapped[str] = mapped_column(String(255))
+    geography_code: Mapped[str] = mapped_column(String(128), index=True)
+    period_code: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    indicator_code: Mapped[str] = mapped_column(String(128))
+    value_numeric: Mapped[float] = mapped_column(Float)
+    unit_raw: Mapped[str] = mapped_column(String(64), default="")
+    unit_code: Mapped[str] = mapped_column(String(64), default="")
+    source_url: Mapped[str] = mapped_column(String(1024))
+    source_domain: Mapped[str] = mapped_column(String(255), index=True)
+    snippet: Mapped[str] = mapped_column(Text, default="")
+    extractor: Mapped[str] = mapped_column(String(64), default="regex")  # regex | jev
+    extractor_confidence: Mapped[float] = mapped_column(Float, default=0.5)
+    base_score: Mapped[float] = mapped_column(Float, default=0.3)
+    credibility_score: Mapped[float] = mapped_column(Float, default=0.0)
+    corroboration_count: Mapped[int] = mapped_column(Integer, default=1)  # distinct agreeing domains
+    status: Mapped[str] = mapped_column(String(32), default="single_source")  # single_source|weak|corroborated
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ExternalAcquisitionRun(Base):
+    __tablename__ = "external_acquisition_run"
+    run_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    topic: Mapped[str] = mapped_column(String(255))
+    geography_code: Mapped[str] = mapped_column(String(128), default="")
+    period_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    unit_kind: Mapped[str] = mapped_column(String(32), default="money")
+    status: Mapped[str] = mapped_column(String(32), index=True)  # corroborated|weak|none|search_failed
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

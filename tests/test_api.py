@@ -93,6 +93,27 @@ def test_token_guard_when_configured(client, monkeypatch):
     assert r2.status_code == 200
 
 
+def test_acquire_endpoint_with_fake_transport(client, monkeypatch):
+    from tests.test_external import PAGES, SEARCH_HTML
+
+    def fake_get(url, timeout=20.0):
+        if "duckduckgo" in url:
+            return SEARCH_HTML.encode()
+        return PAGES[url].encode()
+
+    monkeypatch.setattr("thoth.layer1.external._default_get", fake_get)
+    r = client.post("/acquire", json={"topic": "average smartphone price",
+                                      "geography": "ALL_INDIA", "period": "2025",
+                                      "unit_kind": "money",
+                                      "keywords": ["smartphone", "average", "price"]})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "corroborated", body
+    assert body["estimate"]["official"] is False
+    obs = client.get(f"/external/{body['dataset_code']}").json()["observations"]
+    assert obs and all(o["status"] in ("corroborated", "single_source") for o in obs)
+
+
 def test_ask_returns_text_plus_separate_evidence(client):
     r = client.post("/ask", json={"question": "Inflation rate of India in 2025"})
     body = r.json()
