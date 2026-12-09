@@ -141,22 +141,24 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
     elif len(codes) == 1:
         pq.period_code = pq.period_start = pq.period_end = codes[0]
     elif years:
+        # Year-only question ("inflation rate of India in 2025") is a full-year
+        # trend, not a clarification case.
         pq.period_start, pq.period_end = f"{years[0]}-01", f"{years[0]}-12"
         pq.period_code = pq.period_end
-        if pq.intent == "LOOKUP":
-            pq.ambiguities.append(f"no month specified for {years[0]}; treating as full-year trend")
+        if pq.intent in ("LOOKUP", "COMPARISON"):
+            pq.intent = "TREND"
 
-    # ambiguities (never silently assume) --------------------------------
-    directional = any(w in t for w in ("increase", "decrease", "rise", "fall", "rose", "fell"))
-    explicit_measure = any(w in t for w in ("year-on-year", "yoy", "month-on-month", "mom", "index"))
-    if directional and pq.measurement == "YOY_INFLATION" and not explicit_measure and "inflation" in t:
-        # "did inflation increase in June?" — published CPI inflation is YoY,
-        # but the user may mean MoM; handbook §19.1 requires asking.
-        if "in " + (codes[0] if codes else "") not in t or "did" in t:
-            pq.ambiguities.append(
-                "measurement unspecified: YoY inflation vs MoM change vs index movement — please clarify")
-    if pq.intent in ("LOOKUP", "COMPARISON") and not pq.period_code and not pq.period_start:
-        pq.ambiguities.append("reference period not specified")
+    # Ambiguity policy: never silently assume, but rarely block. Directional
+    # questions are answered with BOTH labelled measures (published YoY
+    # inflation + MoM index change) instead of a clarification round-trip.
+    # A missing period defaults (explicitly, in the answer) to the latest
+    # loaded month. Clarify only when nothing at all is specified.
+    if pq.intent == "LOOKUP" and not codes and not years and pq.indicator is None \
+            and pq.category_code is None:
+        pq.ambiguities.append("please specify a measure (e.g. CPI inflation or CPI index) and, "
+                              "if you can, a period — otherwise I will use the latest loaded month")
+    # (Missing period alone is NOT an ambiguity: the answer layer defaults to
+    # the latest loaded month and says so explicitly.)
 
     # context overrides (follow-up resolution)
     if ctx.get("measurement"):

@@ -46,13 +46,29 @@ def test_provisional_status_reported(session):
     assert "provisional" in r["answer"].lower()
 
 
-def test_ambiguous_measurement_clarifies(session):
+def test_ambiguous_measurement_answered_with_both_measures(session):
+    # No silent assumption, but no clarification round-trip either: the answer
+    # states BOTH the published YoY inflation and the MoM index change.
     r = ask(session, "Did inflation increase in June 2026?")
-    assert r["status"] == "CLARIFY"
-    assert "clarification" in r["answer"].lower()
-    # resolved by context -> answers
+    assert r["status"] == "ANSWERED", r["answer"]
+    assert "4.38" in r["answer"]  # YoY Jun-2026
+    assert "1.09" in r["answer"]  # MoM index change Jun-2026 (105.91 -> 107.00)
     r2 = ask(session, "Did inflation increase in June 2026?", context={"measurement": "YOY_INFLATION"})
-    assert r2["status"] in ("ANSWERED", "ABSTAIN")  # trend path with single period may abstain on empty window; must not CLARIFY
+    assert r2["status"] == "ANSWERED"
+
+
+def test_year_only_question_answers(session):
+    r = ask(session, "Inflation rate of India in 2025")
+    assert r["status"] == "ANSWERED", r
+    # YoY is absent in source for 2025 on this base series -> index trend + note
+    assert "not published" in r["answer"] or "2025" in r["answer"]
+
+
+def test_no_period_defaults_to_latest_month(session):
+    r = ask(session, "What is the CPI inflation for All India?")
+    assert r["status"] == "ANSWERED", r
+    assert "latest loaded month" in r["answer"]
+    assert "6.09" in r["answer"]
 
 
 def test_missing_geography_abstains(session):

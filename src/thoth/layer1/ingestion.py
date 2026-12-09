@@ -107,8 +107,13 @@ class IngestionService:
                 ClassificationNode.system == "cpi_item",
                 ClassificationNode.code == code)):
             return
-        parent = None
-        if code != "GEN" and rec.get("category_level") != "division":
+        # Parent from the CPI code hierarchy itself (e.g. 01.02.03 -> 01.02);
+        # division codes (no dot) sit directly under the GEN aggregate.
+        if code == "GEN":
+            parent = None
+        elif "." in code:
+            parent = code.rsplit(".", 1)[0]
+        else:
             parent = "GEN"
         s.add(ClassificationNode(system="cpi_item", system_version="2024",
                                  code=code, name=rec.get("category_name") or code,

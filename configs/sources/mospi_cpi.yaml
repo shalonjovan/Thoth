@@ -22,4 +22,4 @@ retries: 3
 official: true
 validation:
   - {name: index_present, kind: required, params: {field: index_value}}
-  - {name: inflation_range, kind: range, params: {field: inflation, min: -20, max: 60}}
+  - {name: inflation_range, kind: range, params: {field: inflation, min: -90, max: 1000}}

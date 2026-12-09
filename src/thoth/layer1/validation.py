@@ -33,7 +33,7 @@ def validate_records(records: list[dict], spec) -> ValidationReport:
             idx, infl = _num(r, "CPI_INDEX"), _num(r, "CPI_INFLATION_YOY")
             if idx is not None and not (0 < idx < 1000):
                 errs.append(f"CPI index out of range ({idx}): {r['source_record_id']}")
-            if infl is not None and not (-20 <= infl <= 60):
+            if infl is not None and not (-90 <= infl <= 1000):  # item-level inflation can exceed 100% (e.g. onion)
                 errs.append(f"inflation out of range ({infl}): {r['source_record_id']}")
         if spec.validation:
             for rule in spec.validation:

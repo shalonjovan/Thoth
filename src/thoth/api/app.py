@@ -143,6 +143,77 @@ def ask_ep(body: AskRequest):
         s.close()
 
 
+ONTOLOGY_EDGE_TYPES = {"PART_OF", "MEASURED_BY", "MEASURED_FOR", "MEASURED_IN", "HAS_UNIT"}
+CAUSAL_EDGE_TYPES = {"CORRELATED_WITH", "PREDICTS", "INFLUENCES", "CAUSES"}
+
+
+def _graph_payload(session, graph_type: str, version: str = "latest") -> dict:
+    kv = latest_version(session)
+    if kv is None:
+        return {"graph_type": graph_type, "available": False, "note": "no graph built yet"}
+    if version != "latest" and version != kv.version:
+        from sqlalchemy import select as _sel
+        from thoth.layer2.graph.models import KgVersion as _Kv
+        row = session.scalar(_sel(_Kv).where(_Kv.version == version))
+        if row is None:
+            return {"graph_type": graph_type, "available": False, "error": f"unknown version {version}"}
+        kv = row
+    all_edges = graph_edges(session, kv.version)
+    if graph_type == "ontology":
+        keep = [e for e in all_edges if e["relation_type"] in ONTOLOGY_EDGE_TYPES]
+    elif graph_type == "causal":
+        keep = [e for e in all_edges if e["relation_type"] in CAUSAL_EDGE_TYPES]
+    else:
+        keep = all_edges
+    keep_ids = {e["source"] for e in keep} | {e["target"] for e in keep}
+    ns = [n for n in graph_nodes(session, kv.version) if n["node_id"] in keep_ids]
+    tidy_edges = []
+    for e in keep:
+        ev0 = (e.get("evidence") or [{}])[0]
+        tidy_edges.append({
+            "source": e["source"], "target": e["target"], "relation_type": e["relation_type"],
+            "evidence_status": e["evidence_status"], "properties": e["properties"],
+            "causal_claim_allowed": e["causal_claim_allowed"],
+            "statistics": ev0.get("statistics") if isinstance(ev0, dict) else None,
+            "evidence_count": len(e.get("evidence") or []),
+        })
+    return {"graph_type": graph_type, "available": True, "version": kv.version,
+            "ontology_version": kv.ontology_version, "causal_version": kv.causal_version,
+            "parent_version": kv.parent_version, "validation": kv.validation,
+            "stats": {"nodes": len(ns), "edges": len(tidy_edges)},
+            "nodes": ns, "edges": tidy_edges}
+
+
+@app.get("/ontology-graph")
+def ontology_graph(version: str = "latest"):
+    bootstrap()
+    s = get_factory()()
+    try:
+        return _graph_payload(s, "ontology", version)
+    finally:
+        s.close()
+
+
+@app.get("/causal-graph")
+def causal_graph(version: str = "latest"):
+    bootstrap()
+    s = get_factory()()
+    try:
+        return _graph_payload(s, "causal", version)
+    finally:
+        s.close()
+
+
+@app.get("/unified-graph")
+def unified_graph(version: str = "latest"):
+    bootstrap()
+    s = get_factory()()
+    try:
+        return _graph_payload(s, "unified", version)
+    finally:
+        s.close()
+
+
 @app.get("/evals/latest")
 def evals_latest():
     p = Path("evals/latest_results.json")

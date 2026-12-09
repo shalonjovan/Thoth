@@ -186,14 +186,14 @@
       {
         "id": "refuse_onion_2019",
         "group": "refusal",
-        "status": "CLARIFY",
+        "status": "ABSTAIN",
         "pass": true,
         "issues": []
       },
       {
         "id": "ambig_did_increase_june",
         "group": "ambiguity",
-        "status": "CLARIFY",
+        "status": "ANSWERED",
         "pass": true,
         "issues": []
       },
@@ -442,14 +442,14 @@
       {
         "id": "refuse_onion_2019",
         "group": "refusal",
-        "status": "CLARIFY",
+        "status": "ABSTAIN",
         "pass": true,
         "issues": []
       },
       {
         "id": "ambig_did_increase_june",
         "group": "ambiguity",
-        "status": "CLARIFY",
+        "status": "ANSWERED",
         "pass": true,
         "issues": []
       },

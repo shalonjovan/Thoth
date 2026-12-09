@@ -5,6 +5,8 @@ Every ANSWERED response carries an evidence bundle: observation IDs, release
 statuses, calculations, dataset/graph versions and caveats (§19.5)."""
 from __future__ import annotations
 
+import re
+
 from sqlalchemy.orm import Session
 
 from thoth.canonical.models import DatasetRelease
@@ -57,8 +59,35 @@ def _graph_evidence_for(session, parsed):
     return out
 
 
+def _latest_period(session: Session) -> str | None:
+    rows = series(session, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
+                  geography_code="ALL_INDIA", category_code="GEN", sector="Combined")
+    return rows[-1]["period_code"] if rows else None
+
+
+def _resolve_category(session: Session, question: str, parsed) -> str | None:
+    """Resolve item/class names in the question (rice, onion, cereals…)
+    against the loaded CPI classification — longest phrase match wins."""
+    if parsed.category_code and parsed.category_code != "GEN":
+        return parsed.category_code
+    ql = question.lower()
+    best = None
+    for n in category_hierarchy(session):
+        name = (n["name"] or "").lower()
+        if not name or name == "cpi (general)":
+            continue
+        if re.search(rf"\b{re.escape(name)}\b", ql):
+            if best is None or len(name) > len(best[0]):
+                best = (name, n["code"])
+    if best:
+        parsed.category_name = best[0].title()
+        return best[1]
+    return parsed.category_code
+
+
 def ask(session: Session, question: str, context: dict | None = None) -> dict:
     parsed = parse_question(question, context)
+    _resolve_category(session, question, parsed)
     cat = catalogue(session)
     plan = plan_query(parsed, cat)
     base = {"question": question, "parsed_query": parsed.model_dump(),
@@ -169,6 +198,15 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                 "evidence_bundle": {**base["evidence_bundle"], "hierarchy": nodes_h,
                                     "claim_validation": validate_claims(text_h, [], [])}}
 
+    # 4c) no period specified -> latest loaded month, stated explicitly (never silent)
+    period_note = ""
+    if not parsed.period_start and plan.intent in ("LOOKUP", "TREND", "COMPARISON", "EXPLANATION", "CAUSAL_ANALYSIS"):
+        latest = _latest_period(session)
+        if latest:
+            parsed.period_code = parsed.period_start = parsed.period_end = latest
+            plan.period_start = plan.period_end = latest
+            period_note = f"Using the latest loaded month, {latest} (no period was specified)."
+
     # 5) retrieval + deterministic computation
     computed: list[float] = []
     bundle_extra: dict = {}
@@ -185,6 +223,30 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
         obs = find_observation(session, dataset_code="mospi_cpi", indicator_code=ind,
                                geography_code=geo, period_code=parsed.period_code or parsed.period_end or "",
                                category_code=parsed.category_code or "GEN", sector=parsed.sector)
+        if obs is None and ind == "CPI_INFLATION_YOY":
+            # YoY inflation is absent in the source for early base-series
+            # months (no prior-year value) — report the index, say why.
+            alt = find_observation(session, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
+                                   geography_code=geo, period_code=parsed.period_code or "",
+                                   category_code=parsed.category_code or "GEN", sector=parsed.sector)
+            if alt is not None and alt.value_numeric is not None:
+                computed = [alt.value_numeric]
+                rel_a = period_release_status(parsed.period_code or "")
+                return {**base, "status": "ANSWERED",
+                        "answer": (f"CPI inflation (YoY) is not published for {parsed.period_code} "
+                                   f"({cat_name}, {geo}, {parsed.sector}) in the source — the value is "
+                                   f"absent, not zero. The CPI index for that month is "
+                                   f"{alt.value_numeric:.2f} (base 2024=100), release status: {rel_a}. "
+                                   "Source: MoSPI eSankhyiki CPI."),
+                        "evidence_bundle": {**base["evidence_bundle"],
+                                            "observations": [{"observation_id": alt.observation_id,
+                                                              "period": parsed.period_code,
+                                                              "value": alt.value_numeric,
+                                                              "release_status": rel_a,
+                                                              "indicator": "CPI_INDEX"}],
+                                            "calculations": ["YoY absent in source; index reported instead"],
+                                            "claim_validation": validate_claims(
+                                                f"CPI index {alt.value_numeric:.2f}", [], computed)}}
         if obs is None:
             return {**base, "status": "ABSTAIN",
                     "answer": f"No loaded observation for {label}, {cat_name}, {geo}, "
@@ -220,28 +282,100 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                      "value": o2.value_numeric, "release_status": rel, "indicator": other_code})
 
     elif plan.intent == "COMPARISON":
-        g2 = parsed.comparison_geography or "ALL_INDIA"
-        o1 = find_observation(session, dataset_code="mospi_cpi", indicator_code=ind, geography_code=geo,
-                              period_code=parsed.period_code or "", category_code=parsed.category_code or "GEN",
-                              sector=parsed.sector)
-        o2 = find_observation(session, dataset_code="mospi_cpi", indicator_code=ind, geography_code=g2,
-                              period_code=parsed.period_code or "", category_code=parsed.category_code or "GEN",
-                              sector=parsed.sector)
-        if o1 is None or o2 is None:
-            return {**base, "status": "ABSTAIN",
-                    "answer": "One side of the comparison is not in the loaded data; I cannot compare.",
-                    "evidence_bundle": {**base["evidence_bundle"], "reason": "comparison_side_missing"}}
-        diff = round(o1.value_numeric - o2.value_numeric, 2)
-        computed = [o1.value_numeric, o2.value_numeric, diff]
-        answer = (f"For {parsed.period_code} ({parsed.sector}): {geo} = {o1.value_numeric:.2f}, "
-                  f"{g2} = {o2.value_numeric:.2f}; difference = {diff:.2f} points. "
-                  f"Release status: {period_release_status(parsed.period_code)}. Source: MoSPI eSankhyiki CPI.")
-        bundle_extra = {"observations": [_obs_bundle([{"observation_id": o.observation_id, "period_code": parsed.period_code, "value": o.value_numeric}])[0] for o in (o1, o2)],
-                        "calculations": [f"{o1.value_numeric:.2f} − {o2.value_numeric:.2f} = {diff:.2f}"]}
+        sectors_found = [s for s in ("Rural", "Urban", "Combined") if s.lower() in question.lower()]
+        if len(sectors_found) >= 2:
+            parts, obs_list = [], []
+            for sec in sectors_found:
+                o = find_observation(session, dataset_code="mospi_cpi", indicator_code=ind,
+                                     geography_code=geo, period_code=parsed.period_code or "",
+                                     category_code=parsed.category_code or "GEN", sector=sec)
+                if o is not None and o.value_numeric is not None:
+                    parts.append(f"{sec} = {o.value_numeric:.2f}")
+                    computed.append(o.value_numeric)
+                    obs_list.append({"observation_id": o.observation_id, "period": parsed.period_code,
+                                     "value": o.value_numeric, "sector": sec,
+                                     "release_status": period_release_status(parsed.period_code or "")})
+            if not parts:
+                return {**base, "status": "ABSTAIN",
+                        "answer": "None of the named sectors are loaded for that period/geography.",
+                        "evidence_bundle": {**base["evidence_bundle"], "reason": "sector_comparison_missing"}}
+            answer = (f"{label} for {cat_name}, {geo}, {parsed.period_code}: " + "; ".join(parts) +
+                      f". Release status: {period_release_status(parsed.period_code or '')}. "
+                      "Source: MoSPI eSankhyiki CPI.")
+            bundle_extra = {"observations": obs_list,
+                            "calculations": ["direct observation lookup per sector"]}
+        else:
+            g2 = parsed.comparison_geography or "ALL_INDIA"
+            o1 = find_observation(session, dataset_code="mospi_cpi", indicator_code=ind, geography_code=geo,
+                                  period_code=parsed.period_code or "", category_code=parsed.category_code or "GEN",
+                                  sector=parsed.sector)
+            o2 = find_observation(session, dataset_code="mospi_cpi", indicator_code=ind, geography_code=g2,
+                                  period_code=parsed.period_code or "", category_code=parsed.category_code or "GEN",
+                                  sector=parsed.sector)
+            if o1 is None or o2 is None:
+                return {**base, "status": "ABSTAIN",
+                        "answer": "One side of the comparison is not in the loaded data; I cannot compare.",
+                        "evidence_bundle": {**base["evidence_bundle"], "reason": "comparison_side_missing"}}
+            diff = round(o1.value_numeric - o2.value_numeric, 2)
+            computed = [o1.value_numeric, o2.value_numeric, diff]
+            answer = (f"For {parsed.period_code} ({parsed.sector}): {geo} = {o1.value_numeric:.2f}, "
+                      f"{g2} = {o2.value_numeric:.2f}; difference = {diff:.2f} points. "
+                      f"Release status: {period_release_status(parsed.period_code)}. Source: MoSPI eSankhyiki CPI.")
+            bundle_extra = {"observations": [_obs_bundle([{"observation_id": o.observation_id, "period_code": parsed.period_code, "value": o.value_numeric}])[0] for o in (o1, o2)],
+                            "calculations": [f"{o1.value_numeric:.2f} − {o2.value_numeric:.2f} = {diff:.2f}"]}
 
     elif plan.intent == "TREND":
         rows = fetch(ind, geo, parsed.category_code or "GEN", parsed.sector)
-        if parsed.measurement == "MOM_CHANGE":
+        single_month = bool(parsed.period_start and parsed.period_start == parsed.period_end)
+        if not rows and ind == "CPI_INFLATION_YOY":
+            # YoY unpublished for early base-series periods: answer with the
+            # index trend and say so (absent != zero).
+            irows = fetch("CPI_INDEX", geo, parsed.category_code or "GEN", parsed.sector)
+            if irows:
+                t = stats.trend_summary(irows)
+                computed = [t["start_value"], t["end_value"], t["change"], t["min"]["value"], t["max"]["value"]]
+                answer = (f"CPI inflation (YoY) is not published in the source for "
+                          f"{parsed.period_start} to {parsed.period_end} ({cat_name}, {geo}) — "
+                          f"absent, not zero. CPI index over that window: {t['start']} = {t['start_value']:.2f} to "
+                          f"{t['end']} = {t['end_value']:.2f} (change {t['change']:+.2f} points over {t['n']} months; "
+                          f"highest {t['max']['period']} = {t['max']['value']:.2f}, lowest {t['min']['period']} = {t['min']['value']:.2f}). "
+                          "Source: MoSPI eSankhyiki CPI.")
+                bundle_extra = {"observations": _obs_bundle(irows),
+                                "calculations": ["YoY absent in source for window; index trend reported instead"]}
+                rows = irows  # skip the both-measures block below
+                single_month = False
+        if rows and single_month:
+            # Directional single-month question: state BOTH labelled measures
+            # (published YoY inflation + MoM index change) — never silently assume.
+            yoy_row = next((r for r in rows if r["period_code"] == parsed.period_start), None)
+            all_idx = series(session, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
+                             geography_code=geo, category_code=parsed.category_code or "GEN",
+                             sector=parsed.sector)
+            mom_val = None
+            idx_map = {r["period_code"]: r["value"] for r in all_idx}
+            prev = None
+            for r in all_idx:
+                if r["period_code"] < parsed.period_start:
+                    prev = r
+                elif r["period_code"] == parsed.period_start and prev:
+                    mom_val = round(r["value"] - prev["value"], 2)
+            parts = []
+            if yoy_row:
+                parts.append(f"YoY inflation in {parsed.period_start} was {yoy_row['value']:.2f}%")
+                computed.append(yoy_row['value'])
+            if mom_val is not None:
+                parts.append(f"month-on-month index change was {mom_val:+.2f} points")
+                computed.append(mom_val)
+            if parts:
+                answer = (f"For {cat_name}, {geo} ({parsed.sector}): " + "; ".join(parts) +
+                          ". Both measures are stated so nothing is silently assumed. "
+                          "Source: MoSPI eSankhyiki CPI.")
+                bundle_extra = {"observations": _obs_bundle(rows),
+                                "calculations": ["YoY as published; MoM = index_t − index_{t−1}"]}
+            else:
+                return {**base, "status": "ABSTAIN", "answer": "No loaded data for that month.",
+                        "evidence_bundle": {**base["evidence_bundle"], "reason": "empty_series"}}
+        elif parsed.measurement == "MOM_CHANGE":
             mc = stats.mom_changes(rows)
             computed = [r["value"] for r in mc]
             answer = (f"Month-on-month CPI index changes for {cat_name}, {geo}, "
@@ -251,7 +385,7 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
         elif not rows:
             return {**base, "status": "ABSTAIN", "answer": "No loaded series for that selection.",
                     "evidence_bundle": {**base["evidence_bundle"], "reason": "empty_series"}}
-        else:
+        elif not (ind == "CPI_INFLATION_YOY" and bundle_extra.get("observations")):
             t = stats.trend_summary(rows)
             computed = [t["start_value"], t["end_value"], t["change"], t["min"]["value"], t["max"]["value"]]
             answer = (f"{label} for {cat_name}, {geo}, {parsed.sector}: {t['start']} = {t['start_value']:.2f} to "
@@ -352,6 +486,9 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
         answer = f"Latest loaded {label} for {cat_name}, {geo}: {last['value']:.2f} in {last['period_code']}."
         bundle_extra = {"observations": _obs_bundle(rows)}
 
+    if period_note and period_note not in answer:
+        answer += " " + period_note
+
     # optional LLM phrasing (validated output re-checked; fallback = template)
     phrase = phraser()
     if phrase:
@@ -364,6 +501,18 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     if not vals["valid"]:
         # deterministic safeguard: fall back note forces qualification
         answer = answer + "\n[Claim validation note: " + "; ".join(vals["issues"]) + "]"
+    query_summary = (
+        f"dataset=mospi_cpi indicator={ind} geography={geo} category={parsed.category_code} "
+        f"sector={parsed.sector} period={parsed.period_start}..{parsed.period_end} "
+        f"operations={plan.operations}")
+    sql_like = (
+        "SELECT o.period, o.value, o.unit FROM observation o "
+        "JOIN indicator i ON o.indicator_id=i.indicator_id "
+        f"WHERE i.code='{ind}' AND o.geography_id='{geo}' "
+        f"AND o.category_code='{parsed.category_code}' AND o.dimensions->>'sector'='{parsed.sector}' "
+        f"AND o.period BETWEEN '{parsed.period_start}' AND '{parsed.period_end}' "
+        "(latest published release view; equivalent ORM query — see evidence observations)")
     return {**base, "status": "ANSWERED", "answer": answer,
             "evidence_bundle": {**base["evidence_bundle"], **bundle_extra,
+                                "query_summary": query_summary, "query_sql_like": sql_like,
                                 "claim_validation": vals}}

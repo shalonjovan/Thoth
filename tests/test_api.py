@@ -48,3 +48,28 @@ def test_ingest_idempotent_via_api(client):
 def test_ui_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "Thoth" in r.text
+    assert "Ontology graph" in r.text and "answerText" in r.text
+
+
+def test_separate_graph_endpoints(client):
+    ont = client.get("/ontology-graph").json()
+    assert ont["available"] and ont["stats"]["edges"] > 0
+    assert all(e["relation_type"] in ("PART_OF", "MEASURED_BY", "MEASURED_FOR", "MEASURED_IN", "HAS_UNIT")
+               for e in ont["edges"])
+    cau = client.get("/causal-graph").json()
+    assert cau["stats"]["edges"] >= 0
+    assert all(e["relation_type"] in ("CORRELATED_WITH", "PREDICTS", "INFLUENCES", "CAUSES")
+               for e in cau["edges"])
+    uni = client.get("/unified-graph").json()
+    assert uni["stats"]["nodes"] >= ont["stats"]["nodes"]
+    assert uni["stats"]["edges"] >= ont["stats"]["edges"] + cau["stats"]["edges"] - 0  # unified ⊇ both (merged)
+
+
+def test_ask_returns_text_plus_separate_evidence(client):
+    r = client.post("/ask", json={"question": "Inflation rate of India in 2025"})
+    body = r.json()
+    assert body["status"] == "ANSWERED"
+    assert isinstance(body["answer"], str) and len(body["answer"]) > 20
+    ev = body["evidence_bundle"]
+    assert "query_summary" in ev and "query_sql_like" in ev
+    assert "mospi_cpi" in ev["query_summary"]

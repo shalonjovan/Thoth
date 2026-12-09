@@ -1,25 +1,210 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Thoth — Statistical Intelligence</title>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thoth — AI-First Statistical Intelligence</title>
 <style>
-body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:880px;padding:0 1rem;color:#14213d}
-textarea{width:100%;height:72px} button{margin:.5rem 0;padding:.4rem 1rem}
-pre{background:#f1f4f8;padding:1rem;white-space:pre-wrap;border-radius:6px}
-.badge{display:inline-block;padding:.1rem .5rem;border-radius:4px;background:#14213d;color:#fff;font-size:.8rem}
-</style></head><body>
-<h1>Thoth — AI-First Statistical Intelligence</h1>
-<p>MoSPI CPI (base 2024=100) anchor · ask a factual, trend, comparison or explanation question.
-Ambiguous measures are clarified; unsupported causal claims are refused.</p>
-<textarea id="q" placeholder="e.g. What was the CPI inflation for All India, Combined sector, in October 2026?"></textarea><br>
-<button id="ask">Ask</button> <button id="cat">Catalogue</button> <button id="graph">Graph</button>
-<div id="out"></div>
+:root{--ink:#16233a;--muted:#5b6b82;--bg:#eef1f6;--card:#ffffff;--line:#d8e0ec;--accent:#1f5fa8;
+--ok:#177245;--warn:#9a6a00;--bad:#a4262c;--chip:#e8eff8}
+*{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--ink);color:#fff;padding:1rem 1.5rem} header h1{margin:0;font-size:1.25rem}
+header p{margin:.25rem 0 0;color:#b9c6da;font-size:.85rem}
+nav{display:flex;gap:.4rem;padding:.6rem 1.5rem;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:.35rem .9rem;cursor:pointer;font-size:.9rem}
+nav button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+main{max-width:1180px;margin:1rem auto;padding:0 1rem 3rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem;margin-bottom:1rem;box-shadow:0 1px 3px rgba(16,30,60,.06)}
+textarea{width:100%;min-height:64px;border:1px solid var(--line);border-radius:8px;padding:.6rem;font:inherit}
+.btn{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:.5rem 1.2rem;cursor:pointer;font-size:.95rem}
+.btn.secondary{background:#fff;color:var(--accent);border:1px solid var(--accent)}
+.chips{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.6rem}
+.chips button{border:1px solid var(--line);background:var(--chip);border-radius:999px;padding:.2rem .7rem;font-size:.8rem;cursor:pointer}
+.badge{display:inline-block;padding:.15rem .6rem;border-radius:999px;font-size:.75rem;font-weight:600;color:#fff}
+.badge.ANSWERED{background:var(--ok)} .badge.CLARIFY{background:var(--warn)} .badge.ABSTAIN{background:var(--bad)}
+.answer-text{font-size:1.05rem;line-height:1.55;white-space:pre-wrap;margin:.6rem 0 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem} @media(max-width:860px){.grid{grid-template-columns:1fr}}
+h3{margin:.2rem 0 .6rem;font-size:.95rem} h3 small{color:var(--muted);font-weight:400}
+code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8rem}
+pre{background:#f4f7fb;border:1px solid var(--line);border-radius:8px;padding:.7rem;overflow-x:auto;white-space:pre-wrap}
+table{border-collapse:collapse;width:100%;font-size:.85rem} th,td{border-bottom:1px solid var(--line);padding:.3rem .5rem;text-align:left}
+.hidden{display:none} .muted{color:var(--muted);font-size:.85rem}
+#graphWrap{overflow:auto;border:1px solid var(--line);border-radius:8px;background:#fbfcfe}
+#graphSvg{min-width:900px;height:560px;display:block}
+.legend{display:flex;gap:1rem;flex-wrap:wrap;font-size:.8rem;margin:.5rem 0}
+.dot{display:inline-block;width:.65rem;height:.65rem;border-radius:50%;margin-right:.3rem;vertical-align:-1px}
+.toolbar{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.6rem}
+input,select{border:1px solid var(--line);border-radius:6px;padding:.35rem .5rem;font:inherit;font-size:.9rem}
+.node{cursor:pointer} .node text{font-size:10px;pointer-events:none}
+.edge{stroke:#9db2cc;stroke-width:1} .edge.hl{stroke:var(--accent);stroke-width:2.2}
+.edge.dim{opacity:.12} .dim{opacity:.25}
+details{margin-top:.4rem} summary{cursor:pointer;font-weight:600;font-size:.9rem}
+</style>
+</head>
+<body>
+<header><h1>Thoth — AI-First Statistical Intelligence</h1>
+<p>MoSPI CPI (base 2024=100) · Layer 1 data → Layer 2 semantics → Layer 3 answers with evidence</p></header>
+<nav>
+  <button data-tab="ask" class="active">Ask</button>
+  <button data-tab="ontology">Ontology graph</button>
+  <button data-tab="causal">Causal graph</button>
+  <button data-tab="unified">Unified knowledge graph</button>
+  <button data-tab="catalogue">Catalogue</button>
+</nav>
+<main>
+  <section id="tab-ask">
+    <div class="card">
+      <textarea id="q" placeholder="Ask, e.g. What was the CPI inflation for All India in October 2026?"></textarea>
+      <div style="margin-top:.5rem"><button class="btn" id="askBtn">Ask</button>
+      <button class="btn secondary" id="yoyBtn" title="Resolve measure ambiguity explicitly">Assume YoY inflation</button></div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div id="result" class="hidden">
+      <div class="card">
+        <span id="statusBadge" class="badge ANSWERED"></span>
+        <div id="answerText" class="answer-text"></div>
+      </div>
+      <div class="grid">
+        <div class="card"><h3>Query used <small>— what was retrieved &amp; how</small></h3>
+          <pre id="queryUsed">—</pre><details><summary>Equivalent SQL</summary><pre id="querySql">—</pre></details></div>
+        <div class="card"><h3>Plan <small>— intent &amp; operations</small></h3><pre id="planPre">—</pre></div>
+        <div class="card"><h3>Evidence <small>— observations behind every number</small></h3><div id="evidenceDiv">—</div></div>
+        <div class="card"><h3>Calculations &amp; sources</h3><div id="calcDiv">—</div></div>
+        <div class="card"><h3>Graph evidence <small>— relation ≠ evidence status</small></h3><div id="graphDiv">—</div></div>
+        <div class="card"><h3>Validation</h3><div id="validDiv">—</div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-ontology" class="hidden"><div class="graphHost" data-graph="ontology"></div></section>
+  <section id="tab-causal" class="hidden"><div class="graphHost" data-graph="causal"></div></section>
+  <section id="tab-unified" class="hidden"><div class="graphHost" data-graph="unified"></div></section>
+  <section id="tab-catalogue" class="hidden"><div class="card"><h3>Dataset catalogue</h3><div id="catDiv">—</div></div></section>
+</main>
 <script>
-const out=document.getElementById('out');
-async function show(url,opts){out.innerHTML='<p>…</p>';
-  const r=await fetch(url,opts); const j=await r.json();
-  out.innerHTML='<span class="badge">'+(j.status||'ok')+'</span><pre></pre>';
-  out.querySelector('pre').textContent=JSON.stringify(j,null,2);}
-document.getElementById('ask').onclick=()=>show('/ask',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({question:document.getElementById('q').value})});
-document.getElementById('cat').onclick=()=>show('/catalogue');
-document.getElementById('graph').onclick=()=>show('/graph/latest');
-</script></body></html>
+const EXAMPLES=["What was the CPI index and inflation for All India, Combined sector, in October 2026?",
+"Inflation rate of India in 2025","What was food inflation in India in October 2026?",
+"Compare Tamil Nadu and All India headline inflation for October 2026",
+"Show the monthly CPI index for All India from January 2025 to October 2026",
+"Which category sits directly above Rice in the CPI hierarchy?",
+"Which CPI divisions have a statistically supported contemporaneous association with All India headline CPI?",
+"What was CPI for Karnataka in October 2026?"];
+const chips=document.getElementById('chips');
+EXAMPLES.forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>{document.getElementById('q').value=e;doAsk();};chips.appendChild(b);});
+let lastQuestion="";
+async function doAsk(yoy){
+  const q=document.getElementById('q').value.trim(); if(!q)return; lastQuestion=q;
+  const body={question:q}; if(yoy)body.context={measurement:"YOY_INFLATION"};
+  const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const j=await r.json(); renderAnswer(j);
+}
+document.getElementById('askBtn').onclick=()=>doAsk(false);
+document.getElementById('yoyBtn').onclick=()=>doAsk(true);
+document.getElementById('q').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))doAsk(false);});
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function renderAnswer(j){
+  document.getElementById('result').classList.remove('hidden');
+  const badge=document.getElementById('statusBadge'); badge.className='badge '+(j.status||''); badge.textContent=j.status||'';
+  document.getElementById('answerText').textContent=j.answer||'(no answer text)';
+  const ev=j.evidence_bundle||{}, plan=j.plan||{}, parsed=j.parsed_query||{};
+  document.getElementById('queryUsed').textContent=ev.query_summary||'—';
+  document.getElementById('querySql').textContent=ev.query_sql_like||'—';
+  document.getElementById('planPre').textContent=
+    'intent: '+plan.intent+'\nperiod: '+(plan.period_start||'?')+' … '+(plan.period_end||'?')+
+    '\noperations:\n- '+(plan.operations||[]).join('\n- ')+
+    (plan.missing_datasets&&plan.missing_datasets.length?'\nmissing:\n- '+plan.missing_datasets.map(m=>m.reason).join('\n- '):'')+
+    (plan.clarification_needed&&plan.clarification_needed.length?'\nclarifications:\n- '+plan.clarification_needed.join('\n- '):'');
+  const obs=ev.observations||[];
+  document.getElementById('evidenceDiv').innerHTML=obs.length?
+    '<table><tr><th>Period</th><th>Value</th><th>Release</th><th>Observation ID</th></tr>'+
+    obs.slice(0,60).map(o=>'<tr><td>'+esc(o.period||'')+'</td><td>'+esc(o.value)+'</td><td>'+esc(o.release_status||'')+'</td><td><code>'+esc((o.observation_id||'').slice(0,12))+'…</code></td></tr>').join('')+
+    (obs.length>60?'<tr><td colspan="4" class="muted">… '+(obs.length-60)+' more</td></tr>':'')+'</table>'
+    :'<span class="muted">No observations (see plan / missing data).</span>';
+  const ctx=ev.context||{};
+  document.getElementById('calcDiv').innerHTML=
+    '<ul>'+((ev.calculations||[]).map(c=>'<li>'+esc(c)+'</li>').join('')||'<li class="muted">—</li>')+'</ul>'+
+    '<pre>graph: '+esc(ctx.graph_version||'—')+'\nreleases: '+esc(((ctx.releases||{}).releases||[]).map(r=>r.source_release_id+' ('+r.status+')').join(', ')||'—')+'</pre>';
+  const ge=ev.graph_evidence||[];
+  document.getElementById('graphDiv').innerHTML=ge.length?
+    '<table><tr><th>Edge</th><th>Relation</th><th>Evidence status</th><th>Lag</th><th>Claim allowed</th></tr>'+
+    ge.map(e=>'<tr><td>'+esc(e.source)+' → '+esc(e.target)+'</td><td>'+esc(e.relation_type)+'</td><td>'+esc(e.evidence_status||'structural')+'</td><td>'+esc(((e.properties||{}).lag||{}).value??'—')+'</td><td>'+esc(e.causal_claim_allowed)+'</td></tr>').join('')+'</table>'
+    :'<span class="muted">No graph evidence used for this answer.</span>';
+  const cv=ev.claim_validation||{};
+  document.getElementById('validDiv').innerHTML='<p>'+(cv.valid?'✅ Claim &amp; number validation passed':'⚠️ Issues: '+esc((cv.issues||[]).join('; ')))+'</p>'+
+    '<p class="muted">Parsed: intent='+esc(parsed.intent||'')+', measure='+esc(parsed.measurement||'')+', geography='+esc(parsed.geography_code||'')+', category='+esc(parsed.category_code||'')+', sector='+esc(parsed.sector||'')+'</p>';
+}
+/* ---------- tabs ---------- */
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active')); b.classList.add('active');
+  ['ask','ontology','causal','unified','catalogue'].forEach(t=>document.getElementById('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab));
+  if(b.dataset.tab==='catalogue')loadCatalogue();
+  if(['ontology','causal','unified'].includes(b.dataset.tab))loadGraph(b.dataset.tab);
+});
+async function loadCatalogue(){
+  const j=await (await fetch('/catalogue')).json();
+  document.getElementById('catDiv').innerHTML='<table><tr><th>Dataset</th><th>Official</th><th>Observations (latest view)</th><th>Coverage</th><th>Geographies</th></tr>'+
+    j.datasets.map(c=>'<tr><td>'+esc(c.dataset_code)+'</td><td>'+esc(c.official)+'</td><td>'+esc(c.observations)+'</td><td>'+esc(c.coverage.period_start)+' … '+esc(c.coverage.period_end)+'</td><td>'+esc((c.geographies||[]).slice(0,8).join(', '))+((c.geographies||[]).length>8?' … ('+c.geographies.length+' total)':'')+'</td></tr>').join('')+'</table>';
+}
+/* ---------- graph visualisation (deterministic layered SVG) ---------- */
+const KIND_ORDER=['variable','indicator','category','geography','dataset','metric','unit','period'];
+const KIND_COLOR={variable:'#1f5fa8',indicator:'#177245',category:'#7a4fb0',geography:'#c26a00',dataset:'#a4262c',metric:'#0e7c86',unit:'#66707d',period:'#66707d'};
+const STATUS_COLOR={REJECTED:'#a4262c',ASSOCIATION_SUPPORTED:'#c26a00',CAUSAL_HYPOTHESIS:'#7a4fb0',CAUSAL_EFFECT_SUPPORTED:'#177245'};
+const loaded={};
+async function loadGraph(kind){
+  const host=document.querySelector('.graphHost[data-graph="'+kind+'"]');
+  if(!loaded[kind]){host.innerHTML='<div class="card"><p class="muted">Loading '+kind+' graph…</p></div>';}
+  const j=await (await fetch('/'+kind+'-graph')).json(); loaded[kind]=j;
+  renderGraph(kind,j);
+}
+function renderGraph(kind,j){
+  const host=document.querySelector('.graphHost[data-graph="'+kind+'"]');
+  if(!j.available){host.innerHTML='<div class="card">'+esc(j.note||j.error||'unavailable')+'</div>';return;}
+  const nodes=j.nodes||[], edges=j.edges||[];
+  const byKind={}; nodes.forEach(n=>{(byKind[n.kind]=byKind[n.kind]||[]).push(n);});
+  const kinds=Object.keys(byKind).sort((a,b)=>KIND_ORDER.indexOf(a)-KIND_ORDER.indexOf(b));
+  const W=1500,rowH=34,pad=18; let H=pad*2;
+  kinds.forEach(k=>{H+=30+byKind[k].length*rowH;});
+  const pos={};
+  let y=pad;
+  kinds.forEach(k=>{y+=22; byKind[k].forEach((n,i)=>{pos[n.node_id]={x:pad+40,y:y+16,kind:k};y+=rowH;}); y+=14;});
+  const label=id=>{const n=nodes.find(n=>n.node_id===id);return n?n.label||id:id;};
+  const colorForEdge=e=>e.evidence_status?STATUS_COLOR[e.evidence_status]||'#9db2cc':'#9db2cc';
+  let svg='<svg id="graphSvg-'+kind+'" viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'">';
+  svg+='<defs><marker id="arr-'+kind+'" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7d93b5"/></marker></defs>';
+  kinds.forEach(k=>{const n0=byKind[k][0]; if(n0) svg+='<text x="'+pad+'" y="'+(pos[n0.node_id].y-18)+'" font-size="12" font-weight="700" fill="#5b6b82">'+esc(k.toUpperCase())+' ('+byKind[k].length+')</text>';});
+  edges.forEach((e,i)=>{const a=pos[e.source],b=pos[e.target]; if(!a||!b)return;
+    svg+='<line class="edge" data-e="'+i+'" x1="'+a.x+'" y1="'+a.y+'" x2="'+b.x+'" y2="'+b.y+'" stroke="'+colorForEdge(e)+'" marker-end="url(#arr-'+kind+')"/>';});
+  nodes.forEach(n=>{const p=pos[n.node_id]; svg+='<g class="node" data-node="'+esc(n.node_id)+'"><circle cx="'+p.x+'" cy="'+p.y+'" r="6" fill="'+(KIND_COLOR[n.kind]||'#888')+'"/><text x="'+(p.x+10)+'" y="'+(p.y+4)+'">'+esc((n.label||n.node_id).slice(0,52))+'</text></g>';});
+  svg+='</svg>';
+  const legend=kinds.map(k=>'<span><span class="dot" style="background:'+(KIND_COLOR[k]||'#888')+'"></span>'+esc(k)+'</span>').join('');
+  const edgeLegend=kind==='ontology'?'':Object.entries(STATUS_COLOR).map(([s,c])=>'<span><span class="dot" style="background:'+c+'"></span>'+s+'</span>').join('');
+  host.innerHTML='<div class="card"><h3>'+esc(kind)+' graph <small>version '+esc(j.version)+' · '+j.stats.nodes+' nodes · '+j.stats.edges+' edges'+(j.validation&&j.validation.valid===false?' · validation issues: '+esc((j.validation.unresolved_references||[]).length)+' unresolved':'')+'</small></h3>'+
+    '<div class="toolbar"><input id="gs-'+kind+'" placeholder="Search / highlight node…" size="34"><select id="gf-'+kind+'"><option value="">All edge types</option>'+[...new Set(edges.map(e=>e.relation_type))].map(t=>'<option>'+esc(t)+'</option>').join('')+'</select>'+
+    '<span class="muted">Click a node for details. Layout is by concept kind.</span></div>'+
+    '<div class="legend">'+legend+edgeLegend+'</div>'+
+    '<div id="graphWrap">'+svg+'</div><div id="gdetail-'+kind+'" class="muted" style="margin-top:.5rem">No node selected.</div></div>';
+  const svgEl=host.querySelector('svg');
+  const applyFilter=()=>{
+    const q=(document.getElementById('gs-'+kind).value||'').toLowerCase();
+    const ft=document.getElementById('gf-'+kind).value;
+    svgEl.querySelectorAll('.edge').forEach((ln,i)=>{const e=edges[i];
+      const hitType=!ft||e.relation_type===ft;
+      const hitQ=!q||label(e.source).toLowerCase().includes(q)||label(e.target).toLowerCase().includes(q)||e.source.toLowerCase().includes(q);
+      ln.classList.toggle('dim',!(hitType&&hitQ));});
+    svgEl.querySelectorAll('.node').forEach(g=>{const id=g.dataset.node;
+      g.classList.toggle('dim',!!q&&!(label(id).toLowerCase().includes(q)||id.toLowerCase().includes(q)));});
+  };
+  document.getElementById('gs-'+kind).oninput=applyFilter;
+  document.getElementById('gf-'+kind).onchange=applyFilter;
+  svgEl.querySelectorAll('.node').forEach(g=>g.addEventListener('click',()=>{
+    const id=g.dataset.node,n=nodes.find(x=>x.node_id===id);
+    const inc=edges.filter(e=>e.source===id||e.target===id);
+    svgEl.querySelectorAll('.edge').forEach((ln,i)=>ln.classList.toggle('hl',inc.includes(edges[i])));
+    document.getElementById('gdetail-'+kind).innerHTML='<b>'+esc(n.label||id)+'</b> <span class="muted">('+esc(id)+', kind='+esc(n.kind)+')</span>'+
+      '<pre>'+esc(JSON.stringify(n.properties||{},null,1))+'</pre><b>Edges ('+inc.length+'):</b>'+
+      '<table><tr><th>Source</th><th>Relation</th><th>Target</th><th>Status</th></tr>'+
+      inc.map(e=>'<tr><td>'+esc(label(e.source))+'</td><td>'+esc(e.relation_type)+'</td><td>'+esc(label(e.target))+'</td><td>'+esc(e.evidence_status||'structural')+'</td></tr>').join('')+'</table>';
+  }));
+}
+</script>
+</body></html>

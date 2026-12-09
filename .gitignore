@@ -6,3 +6,4 @@ data/raw/
 .env
 .pytest_cache/
 *.egg-info/
+data/cache/

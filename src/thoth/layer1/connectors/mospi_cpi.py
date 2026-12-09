@@ -75,9 +75,10 @@ class MospiCpiConnector(Connector):
     version = "1.0"
 
     def __init__(self, fixture_path: str | Path | None = None, live: bool = False,
-                 http_get=None, sleep=time.sleep):
+                 http_get=None, sleep=time.sleep, cache_dir: str | Path | None = None):
         self.fixture_path = Path(fixture_path) if fixture_path else Path("tests/fixtures/mospi_cpi_fixture.json")
         self.live = live
+        self.cache_dir = Path(cache_dir) if cache_dir else None  # recorded slice files {state}_{sector}_{y}_{m}.json
         self._http_get = http_get  # injectable for failure-injection tests
         self._sleep = sleep
 
@@ -128,7 +129,20 @@ class MospiCpiConnector(Connector):
     def fetch(self, spec, params: dict | None = None) -> FetchResult:
         params = params or {}
         try:
-            if self.live:
+            if self.cache_dir is not None:
+                slices = params.get("slices") or []
+                raw_rows, payloads = [], []
+                for (st, sec, y, m) in slices:
+                    cf = self.cache_dir / f"{st}_{sec}_{y}_{m:02d}.json"
+                    if not cf.exists():
+                        return FetchResult(FetchStatus.SCHEMA_CHANGE,
+                                           errors=[f"cache slice missing: {cf} (run scripts/fetch_mospi_broad.py)"])
+                    chunk = cf.read_bytes()
+                    payloads.append(chunk)
+                    raw_rows.extend(json.loads(chunk))
+                payload = b"\n".join(payloads)
+                source_url = f"cache:{self.cache_dir}"
+            elif self.live:
                 slices = params.get("slices") or [(1, 3, 2025, 1)]  # caller supplies slices
                 raw_rows = []
                 for (st, sec, y, m) in slices:
