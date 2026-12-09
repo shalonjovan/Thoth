@@ -1,0 +1,22 @@
+spec_version: "1.0"
+source_code: demo_fixture
+organisation: "Thoth demo fixture (NOT an official source)"
+source_name: "Demo monthly rainfall fixture"
+url: ""
+access_method: manual
+licence: "Synthetic fixture for pipeline demonstration only — never cite as official data"
+trust_status: fixture
+dataset_code: demo_rainfall_monthly
+dataset_title: "Demo monthly rainfall (fixture)"
+description: "Clearly-labelled synthetic monthly rainfall-shaped series used to demonstrate compatibility checks and the causal pipeline end-to-end."
+domain: weather
+frequency: monthly
+geography_level: country
+update_schedule: "manual"
+endpoint: "configs/datasets/demo_rainfall_monthly.csv"
+method: FILE
+params: {}
+official: false
+validation:
+  - {name: rainfall_present, kind: required, params: {field: rainfall_mm}}
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 1500}}

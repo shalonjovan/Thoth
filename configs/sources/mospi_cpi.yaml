@@ -1,0 +1,25 @@
+spec_version: "1.0"
+source_code: mospi
+organisation: "Ministry of Statistics and Programme Implementation (MoSPI)"
+source_name: "eSankhyiki — CPI"
+url: "https://esankhyiki.mospi.gov.in"
+access_method: api
+licence: "Official statistics; verify terms at source before redistribution"
+trust_status: approved
+dataset_code: mospi_cpi
+dataset_title: "Consumer Price Index (base 2024=100)"
+description: "CPI index and inflation by category, geography, sector. Anchor dataset."
+domain: prices
+frequency: monthly
+geography_level: state
+update_schedule: "monthly release calendar (see dim_time next_release_due)"
+endpoint: "https://api.mospi.gov.in/api/cpi/getCPIData"
+method: GET
+params: {base_year: "2024", series: "Current", Format: "JSON"}
+pagination: {param: page, page_size: 100, total_pages_key: "meta_data.totalPages"}
+rate_limit_per_sec: 2.0
+retries: 3
+official: true
+validation:
+  - {name: index_present, kind: required, params: {field: index_value}}
+  - {name: inflation_range, kind: range, params: {field: inflation, min: -20, max: 60}}

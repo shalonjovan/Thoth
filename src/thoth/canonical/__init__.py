@@ -1,0 +1,1 @@
+"""Canonical statistical model + store."""
