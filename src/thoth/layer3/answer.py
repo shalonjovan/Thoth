@@ -200,8 +200,11 @@ def _external_amend(session, parsed, context, topic: str, reason: str,
     return out
 
 
-def ask(session: Session, question: str, context: dict | None = None) -> dict:
-    parsed = parse_question(question, context)
+def _deterministic_ask(session: Session, question: str, context: dict | None = None,
+                       parsed_override=None) -> dict:
+    """Deterministic core: parse (or accept agent override) -> plan ->
+    retrieve -> calculate -> reason -> validate -> templated answer."""
+    parsed = parsed_override or parse_question(question, context)
     parsed.category_code = _resolve_category(session, question, parsed)
     cat = catalogue(session)
     plan = plan_query(parsed, cat)
@@ -860,3 +863,29 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                                     "units_in_evidence": _obs_units,
                                     "unit_match": (not _obs_units) or unit_code in _obs_units},
                                 "claim_validation": vals}}
+
+def agent_enabled(context: dict | None) -> bool:
+    """Agent path opt-in: context {"agent": true} or THOTH_AGENT_ENABLED=1.
+    Explicit {"agent": false} always disables."""
+    import os
+    ctx = context or {}
+    if ctx.get("agent") is False:
+        return False
+    if ctx.get("agent") is True or ctx.get("_agent_client") is not None:
+        return True
+    return os.environ.get("THOTH_AGENT_ENABLED", "").lower() in ("1", "true", "yes")
+
+
+def ask(session: Session, question: str, context: dict | None = None) -> dict:
+    """Public entry: deterministic by default; agent-orchestrated when
+    enabled (see layer3/agent.py). The agent layer only re-parses and
+    rewrites — every number still comes from the deterministic core."""
+    if agent_enabled(context):
+        try:
+            from thoth.layer3.agent import AgentOrchestrator
+            from thoth.layer3.agent_client import OpenRouterClient
+            client = (context or {}).get("_agent_client") or OpenRouterClient()
+            return AgentOrchestrator(client).ask(session, question, context)
+        except Exception:
+            return _deterministic_ask(session, question, context)
+    return _deterministic_ask(session, question, context)

@@ -138,6 +138,7 @@ function renderAnswer(j){
   const cv=ev.claim_validation||{};
   document.getElementById('validDiv').innerHTML='<p>'+(cv.valid?'✅ Claim &amp; number validation passed':'⚠️ Issues: '+esc((cv.issues||[]).join('; ')))+'</p>'+
     '<p class="muted">Parsed: intent='+esc(parsed.intent||'')+', measure='+esc(parsed.measurement||'')+', geography='+esc(parsed.geography_code||'')+', category='+esc(parsed.category_code||'')+', sector='+esc(parsed.sector||'')+'</p>';
+  const _tr=ev.agent_trace; if(_tr&&_tr.length){document.getElementById('validDiv').innerHTML+='<p class="muted">Agent trace: '+_tr.map(s=>s.step+':'+(s.ok?'ok':'FAILED')).join(' · ')+'</p>';}
 }
 /* ---------- tabs ---------- */
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{

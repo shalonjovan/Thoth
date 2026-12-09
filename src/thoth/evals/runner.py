@@ -60,7 +60,7 @@ def score_case(case: dict, result: dict) -> dict:
             "pass": not issues, "issues": issues}
 
 
-def run_suite(build_graph: bool = True, golden_path: str = "evals/golden_questions.json") -> dict:
+def run_suite(build_graph: bool = True, golden_path: str = "evals/golden_questions.json", agent: bool = False) -> dict:
     data = json.loads(Path(golden_path).read_text())
     session = session_factory("sqlite://")()
     try:
@@ -70,7 +70,10 @@ def run_suite(build_graph: bool = True, golden_path: str = "evals/golden_questio
             build_demo_graph(session)
         results = []
         for case in data["questions"]:
-            res = ask(session, case["question"], case.get("context"))
+            ctx = dict(case.get("context") or {})
+            if agent:
+                ctx["agent"] = True
+            res = ask(session, case["question"], ctx or None)
             results.append(score_case(case, res))
         by_group: dict[str, dict] = {}
         for r in results:
@@ -101,13 +104,14 @@ def compare(base: dict, treat: dict) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="thoth-eval")
     ap.add_argument("--compare", action="store_true", help="run baseline (no graph) vs treatment (graph)")
+    ap.add_argument("--agent", action="store_true", help="route questions through the Muse Ember agent layer (needs OPENROUTER_API_KEY)")
     ap.add_argument("--out", default="evals/latest_results.json")
     ap.add_argument("--golden", default="evals/golden_questions.json")
     args = ap.parse_args(argv)
-    treat = run_suite(True, args.golden)
+    treat = run_suite(True, args.golden, agent=args.agent)
     payload: dict = {"treatment": treat}
     if args.compare:
-        base = run_suite(False, args.golden)
+        base = run_suite(False, args.golden, agent=args.agent)
         payload["baseline"] = base
         payload["comparison"] = compare(base, treat)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
