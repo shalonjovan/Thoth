@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from thoth.canonical.models import (
     ClassificationNode, Dataset, DatasetRelease, Indicator, Observation,
-    PublicationState, TimePeriod,
+    PublicationState, TimePeriod, Unit,
 )
 
 
@@ -77,7 +77,9 @@ def catalogue(session: Session) -> list[dict]:
             ind_rows = session.scalars(
                 select(Indicator).where(Indicator.indicator_id.in_(ind_ids))).all()
             ind_codes = sorted(i.code for i in ind_rows)
+            _units = {u.code: u.label for u in session.scalars(select(Unit)).all()}
             ind_details = [{"code": i.code, "name": i.name, "unit": i.unit_code,
+                            "unit_label": _units.get(i.unit_code, i.unit_code),
                             "measurement_type": i.measurement_type} for i in ind_rows]
         else:
             ind_codes, ind_details = [], []

@@ -175,3 +175,47 @@ def test_rainfall_trend_uses_mm_not_points(session):
     assert r["status"] == "ANSWERED", r["answer"]
     assert "mm" in r["answer"]
     assert "points" not in r["answer"]
+
+
+def test_new_dataset_with_new_unit_is_queryable_generically(tmp_path):
+    """A brand-new dataset+indicator+unit (°C temperature) ingested via the
+    generic CSV path must be queryable with correct units and no code
+    changes — proving units are handled in general, not per-dataset."""
+    import csv as _csv
+    from thoth.canonical.models import Unit
+    from thoth.canonical.store import session_factory
+    from thoth.layer1.cli import ingest_all
+    from thoth.layer1.connectors.factory import make_connector
+    from thoth.layer1.ingestion import IngestionService
+    from thoth.registry.spec import SourceSpec
+
+    s = session_factory("sqlite://")()
+    try:
+        ingest_all(s)
+        # previously this abstained (temperature not loaded) — see guard test
+        assert ask(s, "What was temperature in India in July 2025?")["status"] == "ABSTAIN"
+        csv_path = tmp_path / "temp.csv"
+        with csv_path.open("w", newline="") as f:
+            w = _csv.writer(f)
+            w.writerow(["period_code", "geography_code", "geography_name",
+                        "category_code", "sector", "TEMPERATURE_C"])
+            w.writerow(["2025-07", "ALL_INDIA", "All India", "MEAN", "", "29.4"])
+            w.writerow(["2025-06", "ALL_INDIA", "All India", "MEAN", "", "28.1"])
+        s.add(Unit(code="celsius", label="°C", dimension="temperature", symbol="°C"))
+        s.commit()
+        spec = SourceSpec(
+            source_code="demo_met", organisation="Demo (fixture)", source_name="Demo temperature fixture",
+            access_method="manual", trust_status="fixture", dataset_code="demo_temperature",
+            dataset_title="Demo mean temperature (fixture)", domain="weather",
+            frequency="monthly", geography_level="country", endpoint=str(csv_path),
+            official=False, required_measures=["TEMPERATURE_C"],
+            indicator_units={"TEMPERATURE_C": "celsius"})
+        run = IngestionService(s, raw_dir=str(tmp_path / "raw")).run(spec, make_connector(spec))
+        assert run.status == "SUCCESS", run.errors
+        r = ask(s, "What was temperature in India in July 2025?")
+        assert r["status"] == "ANSWERED", r["answer"]
+        assert "29.40" in r["answer"] and "°C" in r["answer"], r["answer"]
+        assert "%" not in r["answer"] and "points" not in r["answer"]
+        assert r["evidence_bundle"]["data_validation"]["expected_unit"] == "celsius"
+    finally:
+        s.close()

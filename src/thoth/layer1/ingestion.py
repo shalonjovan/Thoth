@@ -71,14 +71,20 @@ class IngestionService:
         for code, (label, dim, sym) in UNITS.items():
             if not s.scalar(select(Unit).where(Unit.code == code)):
                 s.add(Unit(code=code, label=label, dimension=dim, symbol=sym))
+        # units declared by this spec for its own indicators (new datasets
+        # bring their own units — e.g. celsius, inr_per_kg — generically)
+        for ucode in (spec.indicator_units or {}).values():
+            if not s.scalar(select(Unit).where(Unit.code == ucode)):
+                s.add(Unit(code=ucode, label=ucode, dimension=ucode, symbol=ucode))
         s.flush()
         return ds
 
-    def _indicator(self, code: str) -> Indicator:
+    def _indicator(self, code: str, spec: SourceSpec | None = None) -> Indicator:
         s = self.session
         ind = s.scalar(select(Indicator).where(Indicator.code == code))
         if ind is None:
-            name, unit, base, mtype = MEASURE_META.get(code, (code, "index_points", None, "index"))
+            default_unit = (spec.indicator_units or {}).get(code, "index_points") if spec else "index_points"
+            name, unit, base, mtype = MEASURE_META.get(code, (code, default_unit, None, "level"))
             ind = Indicator(code=code, name=name, unit_code=unit, base_year=base,
                             measurement_type=mtype, source_codes={})
             s.add(ind); s.flush()
@@ -204,7 +210,7 @@ class IngestionService:
             if spec.classification_system and rec.get("category_code"):
                 self._class_node(rec, system=spec.classification_system)
             for mcode, value in (rec.get("measures") or {}).items():
-                ind = self._indicator(mcode)
+                ind = self._indicator(mcode, spec)
                 if value is None:
                     continue  # absent stays absent — never written as zero
                 s.add(Observation(

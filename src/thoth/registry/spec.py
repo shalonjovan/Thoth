@@ -46,6 +46,7 @@ class SourceSpec(BaseModel):
     official: bool = True
     required_measures: list[str] = Field(default_factory=list)
     classification_system: str = ""
+    indicator_units: dict = Field(default_factory=dict)  # measure code -> unit code for new indicators
     refresh_cadence_days: int | None = None
     mapping: list[MappingRule] = Field(default_factory=list)
     validation: list[ValidationRule] = Field(default_factory=list)

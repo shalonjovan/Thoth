@@ -153,11 +153,14 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     _nodes = {n["code"]: n for n in category_hierarchy(session)}
     cat_name = parsed.category_name or (_nodes[cat_code]["name"] if cat_code in _nodes else cat_code)
     _UNIT_DISPLAY = {"percent": "%", "mm": "mm", "index_points": "index points, base 2024=100"}
-    unit_code = next((d["unit"] for d in ds_entry.get("indicator_details") or [] if d["code"] == ind), "")
-    unit_label = _UNIT_DISPLAY.get(unit_code, unit_code)
-    # differences: % -> percentage points (never bare "points"); index -> index points; mm -> mm
+    _det = next((d for d in ds_entry.get("indicator_details") or [] if d["code"] == ind), {})
+    unit_code = _det.get("unit", "")
+    # General rule: phrasing comes from the indicator's registered unit.
+    # The display map only pretty-prints known codes; unknown units fall
+    # back to their registry label — never to "%" or "points" by assumption.
+    unit_label = _UNIT_DISPLAY.get(unit_code) or _det.get("unit_label") or unit_code
     diff_unit = {"percent": "percentage points", "index_points": "index points",
-                 "mm": "mm"}.get(unit_code, unit_code or "units")
+                 "mm": "mm"}.get(unit_code) or _det.get("unit_label") or unit_code or "units"
     sectors_present = dataset_sectors(session, DS, ind, geo)
     if parsed.sector in sectors_present:
         sec_f = parsed.sector
