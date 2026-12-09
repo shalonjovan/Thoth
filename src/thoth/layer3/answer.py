@@ -87,7 +87,7 @@ def _resolve_category(session: Session, question: str, parsed) -> str | None:
 
 def ask(session: Session, question: str, context: dict | None = None) -> dict:
     parsed = parse_question(question, context)
-    _resolve_category(session, question, parsed)
+    parsed.category_code = _resolve_category(session, question, parsed)
     cat = catalogue(session)
     plan = plan_query(parsed, cat)
     base = {"question": question, "parsed_query": parsed.model_dump(),
@@ -178,8 +178,13 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
             node = by_code[code]
             parent = node["parent_code"] or ("GEN" if node["level"] == "division" else None)
             if "above" in question.lower() or "parent" in question.lower():
-                lines.append(f"{node['name']} ({code}, level={node['level']}) sits directly under "
-                             f"{by_code[parent]['name'] if parent in by_code else parent} ({parent}).")
+                if parent and parent in by_code:
+                    lines.append(f"{node['name']} ({code}, level={node['level']}) sits directly under "
+                                 f"{by_code[parent]['name']} ({parent}).")
+                elif parent:
+                    lines.append(f"{node['name']} ({code}, level={node['level']}) sits directly under {parent}.")
+                else:
+                    lines.append(f"{node['name']} ({code}) is the root aggregate of the CPI hierarchy.")
             children = [n for n in nodes_h if n["parent_code"] == code]
             if not children and code == "GEN":
                 children = [n for n in nodes_h if n["level"] == "division"]
@@ -193,7 +198,7 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
             divs = [n for n in nodes_h if n["level"] == "division"]
             lines.append(f"Loaded CPI hierarchy: {len(divs)} divisions under CPI (General): " +
                          ", ".join(f"{d['name']} ({d['code']})" for d in divs) + ".")
-        text_h = " ".join(lines) + " Source: MoSPI CPI classification (loaded division level; item level not loaded in this fixture)."
+        text_h = " ".join(lines) + " Source: MoSPI CPI classification hierarchy (division/group/class/sub-class/item as loaded)."
         return {**base, "status": "ANSWERED", "answer": text_h,
                 "evidence_bundle": {**base["evidence_bundle"], "hierarchy": nodes_h,
                                     "claim_validation": validate_claims(text_h, [], [])}}

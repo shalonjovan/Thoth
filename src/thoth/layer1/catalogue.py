@@ -1,35 +1,84 @@
 """Dataset catalogue / discovery (§9.2): what exists, coverage, and
-compatibility checks IR & causal layers must pass before using a pairing."""
+compatibility checks IR & causal layers must pass before using a pairing.
+
+Queries are SQL-filtered (indicator/dataset/geography/category/period) so
+they stay fast on the broad ~800k-observation store; latest-release dedup
+happens over the small filtered result set, preserving vintage semantics."""
 from __future__ import annotations
 
-from sqlalchemy import select
+from datetime import date
+
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from thoth.canonical.models import (
-    ClassificationNode, Dataset, DatasetRelease, Geography, Indicator,
-    Observation, PublicationState, TimePeriod,
+    ClassificationNode, Dataset, DatasetRelease, Indicator, Observation,
+    PublicationState, TimePeriod,
 )
-from thoth.canonical.store import latest_observations
+
+
+def _filtered(session: Session, *, dataset_code, indicator_code, geography_code,
+              category_code=None, period_codes=None):
+    """Observations for one logical slice across all releases, newest first."""
+    q = (
+        select(Observation, DatasetRelease.publication_date, TimePeriod.code)
+        .join(Indicator, Observation.indicator_id == Indicator.indicator_id)
+        .join(DatasetRelease, Observation.release_id == DatasetRelease.release_id)
+        .join(Dataset, DatasetRelease.dataset_id == Dataset.dataset_id)
+        .join(TimePeriod, Observation.period_id == TimePeriod.period_id)
+        .where(
+            Dataset.code == dataset_code,
+            Indicator.code == indicator_code,
+            Observation.geography_id == geography_code,
+            DatasetRelease.state != PublicationState.quarantined,
+        )
+        .order_by(DatasetRelease.publication_date.desc())
+    )
+    if category_code is not None:
+        q = q.where(Observation.category_code == category_code)
+    if period_codes is not None:
+        q = q.where(TimePeriod.code.in_(period_codes))
+    return session.execute(q).all()
+
+
+def _latest_per_key(rows):
+    """rows: (obs, pub_date, period_code) newest-first -> one obs per logical key."""
+    best: dict[tuple, tuple] = {}
+    for obs, pub, pcode in rows:
+        key = (pcode, obs.category_code, tuple(sorted((obs.dimensions or {}).items())))
+        if key not in best:
+            best[key] = (obs, pcode)
+    return list(best.values())
 
 
 def catalogue(session: Session) -> list[dict]:
     out = []
     for ds in session.scalars(select(Dataset)).all():
         rels = session.scalars(select(DatasetRelease).where(DatasetRelease.dataset_id == ds.dataset_id)).all()
-        obs = latest_observations(session, dataset_code=ds.code)
-        codes = {p.period_id: p.code for p in session.scalars(select(TimePeriod)).all()}
-        periods = sorted({o.period_id for o in obs}, key=lambda pid: codes.get(pid, ""))
+        rel_ids = [r.release_id for r in rels]
+        if rel_ids:
+            n_obs = session.scalar(select(func.count()).select_from(Observation)
+                                   .where(Observation.release_id.in_(rel_ids))) or 0
+            pmin, pmax = session.execute(
+                select(func.min(TimePeriod.code), func.max(TimePeriod.code))
+                .join(Observation, Observation.period_id == TimePeriod.period_id)
+                .where(Observation.release_id.in_(rel_ids))).one()
+            geos = [g for (g,) in session.execute(
+                select(Observation.geography_id).where(Observation.release_id.in_(rel_ids)).distinct()).all()]
+            periods = [c for (c,) in session.execute(
+                select(TimePeriod.code).join(Observation, Observation.period_id == TimePeriod.period_id)
+                .where(Observation.release_id.in_(rel_ids)).distinct()).all()]
+        else:
+            n_obs, pmin, pmax, geos, periods = 0, None, None, [], []
         out.append({
             "dataset_code": ds.code, "title": ds.title, "domain": ds.domain,
             "frequency": ds.frequency, "geography_level": ds.geography_level,
             "official": ds.official, "access_method": ds.access_method,
             "releases": [{"source_release_id": r.source_release_id,
                           "status": r.release_status.value, "state": r.state.value} for r in rels],
-            "observations": len(obs),
-            "coverage": {"periods": [codes.get(p) for p in periods],
-                         "period_start": codes.get(periods[0]) if periods else None,
-                         "period_end": codes.get(periods[-1]) if periods else None},
-            "geographies": sorted({o.geography_id for o in obs}),
+            "observations": n_obs,
+            "coverage": {"periods": sorted(periods), "period_start": pmin, "period_end": pmax},
+            "geographies": sorted(geos),
         })
     return out
 
@@ -42,34 +91,29 @@ def series(session: Session, *, dataset_code: str, indicator_code: str,
            geography_code: str, category_code: str | None = None,
            sector: str | None = None) -> list[dict]:
     """Latest-view time series [(period_code, value)] sorted, for IR/causal."""
-    ind = get_indicator(session, indicator_code)
-    if ind is None:
-        return []
-    rows = [o for o in latest_observations(session, dataset_code=dataset_code)
-            if o.indicator_id == ind.indicator_id and o.geography_id == geography_code
-            and (category_code is None or o.category_code == category_code)
-            and (sector is None or (o.dimensions or {}).get("sector") == sector)
-            and o.value_numeric is not None]
-    per = {p.period_id: p.code for p in session.scalars(select(TimePeriod)).all()}
-    return sorted(({"period_code": per[o.period_id], "value": o.value_numeric,
-                    "observation_id": o.observation_id, "category_code": o.category_code,
-                    "dimensions": o.dimensions} for o in rows), key=lambda r: r["period_code"])
+    rows = _filtered(session, dataset_code=dataset_code, indicator_code=indicator_code,
+                     geography_code=geography_code, category_code=category_code)
+    out = []
+    for obs, pcode in _latest_per_key(rows):
+        if obs.value_numeric is None:
+            continue
+        if sector is not None and (obs.dimensions or {}).get("sector") != sector:
+            continue
+        out.append({"period_code": pcode, "value": obs.value_numeric,
+                    "observation_id": obs.observation_id, "category_code": obs.category_code,
+                    "dimensions": obs.dimensions})
+    return sorted(out, key=lambda r: r["period_code"])
 
 
 def find_observation(session: Session, *, dataset_code: str, indicator_code: str,
                      geography_code: str, period_code: str, category_code: str,
                      sector: str | None = None) -> Observation | None:
-    ind = get_indicator(session, indicator_code)
-    if ind is None:
-        return None
-    p = session.scalar(select(TimePeriod).where(TimePeriod.code == period_code))
-    if p is None:
-        return None
-    for o in latest_observations(session, dataset_code=dataset_code):
-        if (o.indicator_id == ind.indicator_id and o.geography_id == geography_code
-                and o.period_id == p.period_id and o.category_code == category_code
-                and (sector is None or (o.dimensions or {}).get("sector") == sector)):
-            return o
+    rows = _filtered(session, dataset_code=dataset_code, indicator_code=indicator_code,
+                     geography_code=geography_code, category_code=category_code,
+                     period_codes=[period_code])
+    for obs, _ in _latest_per_key(rows):
+        if sector is None or (obs.dimensions or {}).get("sector") == sector:
+            return obs
     return None
 
 
@@ -78,7 +122,7 @@ def category_hierarchy(session: Session) -> list[dict]:
             for n in session.scalars(select(ClassificationNode)).all()]
 
 
-# Source release calendar for the loaded CPI fixture (assignment §2.4):
+# Source release calendar for the loaded CPI data (assignment §2.4):
 # Oct-2026 was provisional at 3 Dec 2026 (due final 14 Dec 2026); Sep-2026 final.
 PERIOD_RELEASE_STATUS = {"2026-10": "provisional"}
 
