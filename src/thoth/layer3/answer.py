@@ -83,6 +83,27 @@ def _resolve_category(session: Session, question: str, parsed) -> str | None:
         if re.search(rf"\b{re.escape(name)}\b", ql):
             if best is None or len(name) > len(best[0]):
                 best = (name, n["code"])
+    if not best:
+        _SYNONYMS = {
+            "smartphone": ["mobile handset", "telephone"], "smart phone": ["mobile handset", "telephone"],
+            "mobile phone": ["mobile handset", "telephone"], "cell phone": ["mobile handset"],
+            "petrol": ["petrol", "fuel"], "diesel": ["diesel", "fuel"], "lpg": ["lpg", "gas"],
+        }
+        for syn, phrases in _SYNONYMS.items():
+            if syn not in ql:
+                continue
+            # phrase priority: "mobile handset" beats generic "telephone";
+            # within a phrase prefer item level, then shortest name.
+            for ph in phrases:
+                cands = [n for n in category_hierarchy(session)
+                         if ph in (n["name"] or "").lower()]
+                if not cands:
+                    continue
+                cands.sort(key=lambda n: (n.get("level") != "item", len(n["name"] or "")))
+                best = ((cands[0]["name"] or "").lower(), cands[0]["code"])
+                break
+            if best:
+                break
     if best:
         parsed.category_name = best[0].title()
         return best[1]
@@ -169,8 +190,36 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     else:
         sec_f = None
     sector_txt = f"{sec_f} sector" if sec_f else ""
+    category_matched = cat_code != "GEN" or parsed.category_name is not None
+    _det_mt = _det.get("measurement_type", "")
+    price_like_unit = ("inr" in unit_code or unit_code in ("currency", "rs")
+                       or _det_mt in ("price", "price_inr"))
     sector_suffix = f", {sec_f} sector" if sec_f else " (all sectors)"
     src_name = "MoSPI eSankhyiki CPI" if ind.startswith("CPI") else f"{DS} dataset"
+
+    # absolute-price question with no matching loaded item/dataset:
+    # never substitute an unrelated series (e.g. headline CPI for a phone price)
+    if getattr(parsed, "wants_absolute_price", False) and not category_matched and not price_like_unit:
+        _topic = "this item"
+        import re as _re
+        _m = _re.search(r"(?:price of|average cost of|average price of)\s+(.+?)(?:\s+in\s+\d{4}|\s*$)", question.lower())
+        if _m:
+            _topic = _m.group(1).strip(" ?")
+        return {**base, "status": "ABSTAIN",
+                "answer": (f"I can't give a price for {_topic}: no loaded dataset contains "
+                           f"{_topic} prices in rupees. CPI measures price *changes* (index, "
+                           f"base 2024=100) for categories it tracks — it has no {_topic} price "
+                           f"series, and substituting the headline CPI trend would be misleading. "
+                           f"Loaded datasets: {', '.join(sorted({c['dataset_code'] for c in cat}))}. "
+                           "A price dataset (e.g. AGMARKNET mandi modal prices or retail price "
+                           "monitoring) is registered as a candidate but not loaded yet."),
+                "evidence_bundle": {**base["evidence_bundle"],
+                                    "reason": "absolute_price_not_loaded",
+                                    "missing_datasets": [{
+                                        "dataset": "price series for " + _topic,
+                                        "reason": "no loaded dataset contains this price in rupees",
+                                        "handoff": "verify a candidate price source endpoint and ingest via download connector"}],
+                                    "claim_validation": {"valid": True, "issues": []}}}
 
     # forecast: no validated forecasting support in this slice
     if plan.intent == "PREDICTION":
@@ -407,6 +456,11 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
             answer = (f"For {parsed.period_code} ({parsed.sector}): {geo} = {o1.value_numeric:.2f}, "
                       f"{g2} = {o2.value_numeric:.2f}; difference = {diff:.2f} {diff_unit}. "
                       f"Release status: {period_release_status(parsed.period_code, session)}. Source: {src_name}.")
+            from thoth.layer3.explain import explain_difference
+            _pp_text, _ = explain_difference(unit_code=unit_code, v1=o1.value_numeric,
+                                             v2=o2.value_numeric, diff=diff)
+            if _pp_text:
+                answer += "\n" + _pp_text
             bundle_extra = {"observations": [_obs_bundle([{"observation_id": o.observation_id, "period_code": parsed.period_code, "value": o.value_numeric}])[0] for o in (o1, o2)],
                             "calculations": [f"{o1.value_numeric:.2f} − {o2.value_numeric:.2f} = {diff:.2f}"]}
 
@@ -603,6 +657,24 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     if period_note and period_note not in answer:
         answer += " " + period_note
 
+    if getattr(parsed, "wants_absolute_price", False) and plan.intent == "TREND" and not price_like_unit:
+        answer += (f" Note: CPI does not publish an absolute {cat_name} price in rupees — the "
+                   "values above are index levels (base 2024=100), not ₹ amounts. A real market "
+                   "price needs a complementary price dataset (not loaded yet).")
+
+    # plain-language explanation (deterministic; LLM phrasing is optional/env-gated)
+    plain_text = ""
+    if plan.intent in ("LOOKUP", "TREND") and bundle_extra.get("observations"):
+        from thoth.layer3.explain import explain_indicator
+        _o0 = bundle_extra["observations"][0]
+        plain_text, _extra_nums = explain_indicator(
+            indicator_code=ind, unit_code=unit_code, unit_label=unit_label,
+            measurement_type=_det.get("measurement_type", ""), value=float(_o0["value"]),
+            category_name=cat_name, period=_o0.get("period"))
+        computed.extend(_extra_nums)
+        if plain_text and "In simple terms" not in answer:
+            answer += "\n" + plain_text
+
     # optional LLM phrasing (validated output re-checked; fallback = template)
     phrase = phraser()
     if phrase:
@@ -630,6 +702,7 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     return {**base, "status": "ANSWERED", "answer": answer,
             "evidence_bundle": {**base["evidence_bundle"], **bundle_extra,
                                 "query_summary": query_summary, "query_sql_like": sql_like,
+                                "plain_language_explanation": plain_text,
                                 "data_validation": {
                                     "indicator": ind, "expected_unit": unit_code,
                                     "units_in_evidence": _obs_units,

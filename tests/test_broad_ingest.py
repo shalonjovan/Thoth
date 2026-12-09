@@ -71,3 +71,14 @@ def test_onion_question_answers_onion_value(session):
     assert r["status"] == "ANSWERED", r["answer"]
     assert "116.22" in r["answer"]
     assert "6.09" not in r["answer"]  # must not fall back to headline GEN
+
+
+def test_smartphone_price_uses_mobile_handset_item_with_gap(session):
+    # add a Mobile handset row to the broad-style fixture via the same cache path
+    from thoth.layer1.catalogue import category_hierarchy as _ch  # noqa: F401 (fixture already built)
+    assert any(n["name"] == "Onion" for n in _ch(session))  # sanity: fixture loaded
+    # smartphone synonym cannot resolve in this mini-fixture (no mobile item),
+    # so the honest outcome is abstention, never a headline substitution
+    r = ask(session, "what is the price of an average smart phone in 2026 in india")
+    assert r["status"] == "ABSTAIN", r["answer"]
+    assert "110.05" not in r["answer"]

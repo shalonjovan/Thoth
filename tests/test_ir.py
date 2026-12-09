@@ -219,3 +219,18 @@ def test_new_dataset_with_new_unit_is_queryable_generically(tmp_path):
         assert r["evidence_bundle"]["data_validation"]["expected_unit"] == "celsius"
     finally:
         s.close()
+
+
+def test_smartphone_price_not_substituted_with_headline_cpi(session):
+    r = ask(session, "what is the price of an average smart phone in 2025 in india")
+    assert r["status"] == "ABSTAIN", r["answer"]
+    assert "smart phone" in r["answer"].lower() or "smartphone" in r["answer"].lower()
+    assert "101.67" not in r["answer"]  # headline GEN index must not be substituted
+
+
+def test_plain_language_explanation_present(session):
+    r = ask(session, "What was the CPI inflation for All India, Combined sector, in October 2026?")
+    assert r["status"] == "ANSWERED"
+    assert "In simple terms" in r["answer"]
+    assert "106.09" in r["answer"]  # ₹100 -> ₹106.09 worked example for +6.09%
+    assert r["evidence_bundle"]["plain_language_explanation"]
