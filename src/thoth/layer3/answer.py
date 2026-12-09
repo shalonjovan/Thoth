@@ -326,7 +326,7 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                 extra += f" Its year-on-year change was {yoy_obs.value_numeric:+.2f}%"
                 if prior_obs is not None and prior_obs.value_numeric is not None:
                     computed.append(prior_obs.value_numeric)
-                    extra += f" (index in {prior_code} was {prior_obs.value_numeric:.2f})"
+                    extra += f" (index in {prior_code} was {prior_obs.value_numeric:.2f})."
             answer = (f"CPI does not publish an absolute {cat_name} price in ₹/kg, so an average "
                       f"market price cannot be quoted from CPI data. What CPI does publish for "
                       f"{cat_name}, {geo.replace('_', ' ').title()}, {parsed.period_code} is the index "
