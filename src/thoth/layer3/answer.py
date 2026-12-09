@@ -110,13 +110,12 @@ def _resolve_category(session: Session, question: str, parsed) -> str | None:
     return parsed.category_code
 
 
-def _external_amend(session, parsed, context, topic: str, reason: str,
-                    unit_kind: str = "money", base: dict | None = None):
-    """Run the Layer-1 external acquisition trigger (only when the caller
-    opted in via context acquire_external). Returns an ANSWERED_EXTERNAL
-    result dict if a corroborated estimate was found, else None (caller
-    keeps its abstention). External data is never presented as official."""
-    if not (context or {}).get("acquire_external"):
+def _external_attempt_run(session, parsed, context, topic: str, reason: str,
+                          unit_kind: str = "money") -> dict | None:
+    """Run (or fetch from cache) an external acquisition; returns the raw
+    service result dict, or None when acquisition is not allowed."""
+    context = context or {}
+    if context.get("acquire_external") is False:
         return None
     from thoth.layer1.external import AcquisitionTrigger, ExternalAcquisitionService, make_extractor
     svc = ExternalAcquisitionService(
@@ -128,20 +127,65 @@ def _external_amend(session, parsed, context, topic: str, reason: str,
         period=parsed.period_code or parsed.period_start, unit_kind=unit_kind,
         keywords=[w for w in topic.lower().split() if len(w) > 3],
         reason=reason, indicator_code="EXTERNAL_" + unit_kind.upper())
-    res = svc.run(trigger)
+    if not context.get("_external_http_get"):
+        cached = svc.latest_estimate(topic, parsed.geography_code,
+                                     parsed.period_code or parsed.period_start)
+        if cached:
+            return {"estimate": cached, "run_id": cached["run_id"],
+                    "dataset_code": cached["dataset_code"], "candidates": [], "cached": True}
+    return svc.run(trigger)
+
+
+def _external_paragraph(res: dict, parsed, topic: str) -> str:
+    # display topic without trailing "in <month/year/place>" clause (period is stated separately)
+    topic = topic.split(" in ")[0].strip() or topic
+    est = res["estimate"]
+    value, score = est["value"], est["credibility"]
+    unit = est.get("unit") or ""
+    return (f"External corroborated estimate (not official data): {topic} is about "
+            f"{value:.2f} {unit} for {parsed.geography_code.replace('_', ' ').title()}"
+            f"{f' in {parsed.period_code or parsed.period_start}' if (parsed.period_code or parsed.period_start) else ''}, based on "
+            f"{len(est['domains'])} independent sources agreeing with each other "
+            f"(credibility {score:.2f} out of 1.00 — lower than official statistics, "
+            f"which are always preferred when available). Sources: {', '.join(est['domains'])}. "
+            f"This estimate is kept separate from official MoSPI data.")
+
+
+def _external_attempt_sentence(res: dict, topic: str) -> str:
+    """Transparent note when acquisition ran but nothing corroborated."""
+    clusters = res.get("clusters") or []
+    best = clusters[0] if clusters else None
+    detail = ""
+    if best:
+        detail = (f" the closest cluster was about {best['estimate']:.2f} "
+                  f"from {len(best.get('domains') or [])} source(s) "
+                  f"(credibility {best.get('score', 0):.2f})")
+    return (f"External web check: I searched for {topic} prices and found "
+            f"{len(res.get('candidates') or [])} candidate value(s), but they did not "
+            f"corroborate across at least 3 independent sources{detail}, so I am not "
+            f"quoting an external price. (Run status: {res.get('status')}"
+            f"{', extractor fell back after Jev error: ' + str(res.get('extractor_error')) if res.get('extractor_error') else ''}.)")
+
+def _external_amend(session, parsed, context, topic: str, reason: str,
+                    unit_kind: str = "money", base: dict | None = None,
+                    force: bool = False):
+    """Run the Layer-1 external acquisition trigger (only when the caller
+    opted in via context acquire_external). Returns an ANSWERED_EXTERNAL
+    result dict if a corroborated estimate was found, else None (caller
+    keeps its abstention). External data is never presented as official."""
+    context = context or {}
+    if context.get("acquire_external") is False:
+        return None  # explicit opt-out always wins, even for forced price triggers
+    if not force and not context.get("acquire_external"):
+        return None
+    res = _external_attempt_run(session, parsed, context, topic, reason, unit_kind)
+    if res is None:
+        return None
     est = res.get("estimate")
     if not est:
         return None
-    value, score = est["value"], est["credibility"]
-    unit = est.get("unit") or ""
-    answer = (f"External corroborated estimate (not official data): {topic} is about "
-              f"{value:.2f} {unit} for {parsed.geography_code.replace('_', ' ').title()}"
-              f"{f' in {trigger.period}' if trigger.period else ''}, based on "
-              f"{len(est['domains'])} independent sources agreeing with each other "
-              f"(credibility {score:.2f} out of 1.00 — lower than official statistics, "
-              f"which are always preferred when available). Sources: {', '.join(est['domains'])}. "
-              f"This estimate is kept separate from official MoSPI data.")
-    computed = [value, score]
+    answer = _external_paragraph(res, parsed, topic)
+    computed = [est["value"], est["credibility"], 1.0]
     vals = validate_claims(answer, [], computed)
     out = dict(base or {})
     out.update({
@@ -258,9 +302,10 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
         import re as _re
         _m = _re.search(r"(?:price of|average cost of|average price of)\s+(.+?)(?:\s+in\s+\d{4}|\s*$)", question.lower())
         if _m:
-            _topic = _m.group(1).strip(" ?")
+            _topic = _re.sub(r"^(an|a|the)\s+", "", _m.group(1).strip(" ?"))
         _ext_price = _external_amend(session, parsed, context, _topic,
-                                     "absolute price not in loaded official data", base=base)
+                                     "absolute price not in loaded official data", base=base,
+                                     force=True)
         if _ext_price is not None:
             return _ext_price
         return {**base, "status": "ABSTAIN",
@@ -718,20 +763,32 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     if period_note and period_note not in answer:
         answer += " " + period_note
 
-    # external ₹ estimate appendage for matched-item price gaps (opt-in)
-    if getattr(parsed, "wants_absolute_price", False) and (context or {}).get("acquire_external") \
+    # external ₹ estimate for matched-item price gaps: auto-triggered
+    # (opt-out via context acquire_external=false), prepended when corroborated,
+    # transparently reported when acquisition ran but nothing corroborated.
+    if getattr(parsed, "wants_absolute_price", False) \
+            and (context or {}).get("acquire_external") is not False \
             and not price_like_unit and plan.intent in ("LOOKUP", "TREND"):
         import re as _re2
         _m2 = _re2.search(r"(?:price of|average cost of|average price of)\s+(.+?)(?:\s+in\s+\d{4}|\s*$)", question.lower())
-        _topic2 = _m2.group(1).strip(" ?") if _m2 else cat_name
-        _ext2 = _external_amend(session, parsed, context, _topic2,
-                                "absolute price not in loaded official data", base=base)
-        if _ext2 is not None:
-            answer += "\n" + _ext2["answer"]
-            bundle_extra["external_estimate"] = _ext2["evidence_bundle"]["external_estimate"]
-            computed.extend([_ext2["evidence_bundle"]["external_estimate"]["value"],
-                             _ext2["evidence_bundle"]["external_estimate"]["credibility"]])
-
+        _topic2 = (_re2.sub(r"^(an|a|the)\s+", "", _m2.group(1).strip(" ?"))
+                   if _m2 else cat_name)
+        _res2 = _external_attempt_run(session, parsed, context, _topic2,
+                                      "absolute price not in loaded official data", "money")
+        if _res2 is not None:
+            bundle_extra["external_attempt"] = {
+                "status": _res2.get("status"), "run_id": _res2.get("run_id"),
+                "candidates": len(_res2.get("candidates") or []),
+                "extractor_error": _res2.get("extractor_error")}
+            if _res2.get("estimate"):
+                _est2 = _res2["estimate"]
+                answer = _external_paragraph(_res2, parsed, _topic2) + "\n" + answer
+                bundle_extra["external_estimate"] = {**_est2, "run_id": _res2["run_id"],
+                                                     "dataset_code": _res2["dataset_code"],
+                                                     "candidates": _res2.get("candidates") or []}
+                computed.extend([_est2["value"], _est2["credibility"], 1.0])
+            elif _res2.get("status") not in (None,):
+                answer += "\n" + _external_attempt_sentence(_res2, _topic2)
     if getattr(parsed, "wants_absolute_price", False) and plan.intent == "TREND" and not price_like_unit:
         answer += (f" Note: CPI does not publish an absolute {cat_name} price in rupees — the "
                    "values above are index levels (base 2024=100), not ₹ amounts. A real market "

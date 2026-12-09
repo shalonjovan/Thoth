@@ -120,8 +120,11 @@ def test_ir_smartphone_price_with_external_trigger(session):
     assert r["evidence_bundle"]["acquisition_trigger"]["external_run_id"]
 
 
-def test_ir_without_trigger_still_abstains(session):
-    r = ask(session, "what is the price of an average smart phone in 2025 in india")
+def test_ir_unmatched_price_abstains_when_acquisition_finds_nothing(session):
+    def _offline(url, timeout=20.0):
+        raise RuntimeError("offline in test")
+    r = ask(session, "what is the price of an average smart phone in 2025 in india",
+            {"_external_http_get": _offline})
     assert r["status"] == "ABSTAIN"
     assert r["evidence_bundle"]["acquisition_trigger"]["endpoint"].startswith("POST /acquire")
 
@@ -154,3 +157,67 @@ def test_jev_extractor_uses_opencode_endpoint(monkeypatch):
     assert seen["url"] == "https://opencode.ai/inference/systemone/v1/systemone"
     assert seen["model"] == "jev-1.14" and seen["auth"] == "Bearer test-oc-key"
     assert out and out[0].extractor == "jev"
+
+
+def test_price_question_auto_triggers_without_opt_in_flag(session):
+    # No acquire_external flag: absolute-price gap auto-triggers acquisition
+    ctx = {"_external_http_get": fake_get, "_external_extractor": "regex"}
+    r = ask(session, "what is the price of an average smart phone in 2025 in india", ctx)
+    assert r["status"] == "ANSWERED_EXTERNAL", r["answer"]
+    assert "not official" in r["answer"].lower()
+
+
+def test_price_question_honours_explicit_opt_out(session):
+    ctx = {"acquire_external": False, "_external_http_get": fake_get}
+    r = ask(session, "what is the price of an average smart phone in 2025 in india", ctx)
+    assert r["status"] == "ABSTAIN", r["answer"]
+
+
+def test_price_question_without_context_does_not_crash(session, monkeypatch):
+    # regression: ask() with context=None on a price-gap question must not
+    # dereference None inside the external trigger; network failure of the
+    # acquisition must degrade to the index+gap answer, not a 500.
+    monkeypatch.setattr("thoth.layer1.external._default_get",
+                        lambda url, timeout=20.0: (_ for _ in ()).throw(RuntimeError("offline")))
+    r = ask(session, "What was the average price of Food and beverages in India in October 2026?")
+    assert r["status"] == "ANSWERED", r["answer"]
+    assert "does not publish an absolute" in r["answer"]
+
+
+def test_quintal_prices_normalized_to_per_kg():
+    from thoth.layer1.external import RegexExtractor
+    trig = AcquisitionTrigger(topic="onion price", geography="ALL_INDIA", unit_kind="money",
+                              keywords=["onion", "average"])
+    text = "The average onion mandi price was ₹2,228 per quintal in 2025 across mandis."
+    out = RegexExtractor().extract(text, "https://mandi.example.in/onion", trig)
+    assert out and out[0].value == pytest.approx(22.28) and out[0].unit_code == "inr_per_kg"
+
+
+def test_range_endpoints_skipped():
+    from thoth.layer1.external import RegexExtractor
+    trig = AcquisitionTrigger(topic="onion price", geography="ALL_INDIA", unit_kind="money",
+                              keywords=["onion", "average"])
+    text = "Average onion price ₹35 per kg (range ₹8 – ₹480 today according to tables)."
+    out = RegexExtractor().extract(text, "https://news.example.in/onion", trig)
+    vals = [c.value for c in out]
+    assert 35.0 in vals and 8.0 not in vals and 480.0 not in vals
+
+
+def test_failed_acquisition_is_transparent_in_answer(session):
+    onion_pages = {
+        "https://a.example.com/onion": "<html><body><p>Average food price in India noted at ₹42 per kg today.</p></body></html>",
+        "https://b.example.net/onion": "<html><body><p>Food average price in India was noted at ₹61 per kg in markets.</p></body></html>",
+    }
+    search_html = ('<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example.com%2Fonion">a</a>'
+                   '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fb.example.net%2Fonion">b</a>')
+
+    def fake(url, timeout=20.0):
+        return (search_html if "duckduckgo" in url else onion_pages[url]).encode()
+
+    # food category exists in fixture; onion item does not -> matched-category
+    # price-gap path with a non-corroborating web (2 disagreeing sources)
+    r = ask(session, "What was the average price of Food and beverages in India in October 2026?",
+            {"_external_http_get": fake, "_external_extractor": "regex"})
+    assert "did not corroborate" in r["answer"]
+    assert r["evidence_bundle"]["external_attempt"]["candidates"] >= 2
+    assert "112.78" in r["answer"]  # official index still reported

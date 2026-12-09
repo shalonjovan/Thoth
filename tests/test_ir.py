@@ -139,8 +139,13 @@ def test_food_causal_still_cpi_with_rainfall_factor(session):
     assert "rainfall" in r["answer"].lower()  # complementary dataset considered generically
 
 
+def _offline(url, timeout=20.0):
+    raise RuntimeError("offline in test")
+
+
 def test_average_price_question_does_not_substitute_inflation(session):
-    r = ask(session, "What was the average price of Food and beverages in India in October 2026?")
+    r = ask(session, "What was the average price of Food and beverages in India in October 2026?",
+            {"_external_http_get": _offline})
     assert r["status"] == "ANSWERED", r["answer"]
     assert "does not publish an absolute" in r["answer"]
     assert "112.78" in r["answer"]  # food CPI index level, not a ₹ price
@@ -222,7 +227,8 @@ def test_new_dataset_with_new_unit_is_queryable_generically(tmp_path):
 
 
 def test_smartphone_price_not_substituted_with_headline_cpi(session):
-    r = ask(session, "what is the price of an average smart phone in 2025 in india")
+    r = ask(session, "what is the price of an average smart phone in 2025 in india",
+            {"_external_http_get": _offline})
     assert r["status"] == "ABSTAIN", r["answer"]
     assert "smart phone" in r["answer"].lower() or "smartphone" in r["answer"].lower()
     assert "101.67" not in r["answer"]  # headline GEN index must not be substituted

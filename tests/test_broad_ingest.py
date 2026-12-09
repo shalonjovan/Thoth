@@ -79,6 +79,9 @@ def test_smartphone_price_uses_mobile_handset_item_with_gap(session):
     assert any(n["name"] == "Onion" for n in _ch(session))  # sanity: fixture loaded
     # smartphone synonym cannot resolve in this mini-fixture (no mobile item),
     # so the honest outcome is abstention, never a headline substitution
-    r = ask(session, "what is the price of an average smart phone in 2026 in india")
+    def _offline(url, timeout=20.0):
+        raise RuntimeError("offline in test")
+    r = ask(session, "what is the price of an average smart phone in 2026 in india",
+            {"_external_http_get": _offline})
     assert r["status"] == "ABSTAIN", r["answer"]
     assert "110.05" not in r["answer"]

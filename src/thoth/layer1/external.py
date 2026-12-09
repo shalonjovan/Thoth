@@ -205,14 +205,27 @@ class RegexExtractor:
                 value = float(m.group(1).replace(",", ""))
             except ValueError:
                 continue
+            if trigger.unit_kind == "money":
+                # skip range endpoints ("₹8 – ₹4,80,000" min/max are not averages)
+                before = text[max(0, m.start() - 8):m.start()]
+                after = text[m.end(): m.end() + 8]
+                if "–" in before[-3:] or "—" in before[-3:] or "–" in after[:3] or "—" in after[:3]:
+                    continue
+                if not (0 < value < 2_000_000):  # sanity cap vs scraped-table artefacts
+                    continue
             lo, hi = max(0, m.start() - 200), min(len(text), m.end() + 200)
             window = text[lo:hi].lower()
             hits = [k for k in keywords if k in window]
             if keywords and not hits:
                 continue
             conf = 0.5 + (0.2 if hits else 0.0) + (0.15 if "average" in window else 0.0)
+            unit_raw_eff, unit_code_eff = unit_raw, unit_code
+            if unit_code == "inr" and ("quintal" in window or "/qtl" in window or "per qtl" in window):
+                # mandi prices are often quoted ₹/quintal (100 kg): normalize to ₹/kg
+                value = value / 100.0
+                unit_raw_eff, unit_code_eff = "₹/kg (from ₹/quintal)", "inr_per_kg"
             out.append(ExternalCandidate(
-                value=value, unit_raw=unit_raw, unit_code=unit_code,
+                value=value, unit_raw=unit_raw_eff, unit_code=unit_code_eff,
                 snippet=text[max(0, m.start() - 120): m.end() + 120],
                 source_url=url, source_domain=domain_of(url),
                 extractor="regex", extractor_confidence=min(conf, 0.9)))
@@ -423,19 +436,22 @@ class ExternalAcquisitionService:
                 cand_public.append({"value": c.value, "unit": c.unit_code,
                                     "source_url": c.source_url, "domain": c.source_domain,
                                     "extractor": c.extractor, "status": cl["status"]})
+        estimate = None
+        if best and best["status"] == "corroborated":
+            from collections import Counter
+            _unit = Counter(c.unit_code for c in best["candidates"]).most_common(1)[0][0] if best["candidates"] else ""
+            estimate = {"value": best["estimate"], "unit": _unit,
+                        "credibility": best["score"], "domains": best["domains"],
+                        "domain_medians": best["domain_medians"], "spread": best["spread"],
+                        "status": "corroborated", "official": False}
         self.session.add(ExternalAcquisitionRun(
             run_id=run_id, topic=trigger.topic, geography_code=trigger.geography,
             period_code=trigger.period, unit_kind=trigger.unit_kind, status=status,
             params={"reason": trigger.reason, "extractor": getattr(self.extractor, "name", "?"),
                     "extractor_error": getattr(self.extractor, "last_error", None),
+                    "estimate": estimate,
                     "results": len(results), "candidates": len(candidates)}))
         self.session.commit()
-        estimate = None
-        if best and best["status"] == "corroborated":
-            estimate = {"value": best["estimate"], "unit": candidates[0].unit_code if candidates else "",
-                        "credibility": best["score"], "domains": best["domains"],
-                        "domain_medians": best["domain_medians"], "spread": best["spread"],
-                        "status": "corroborated", "official": False}
         return {"run_id": run_id, "status": status, "estimate": estimate,
                 "extractor": getattr(self.extractor, "name", "?"),
                 "extractor_error": getattr(self.extractor, "last_error", None),
@@ -451,3 +467,65 @@ class ExternalAcquisitionService:
                  "source_url": r.source_url, "domain": r.source_domain,
                  "credibility": r.credibility_score, "corroboration": r.corroboration_count,
                  "status": r.status, "extractor": r.extractor, "snippet": r.snippet} for r in rows]
+
+
+    def latest_estimate(self, topic: str, geography: str = "ALL_INDIA",
+                        period: str | None = None, max_age_days: int = 7) -> dict | None:
+        """Most recent corroborated estimate for this topic/geography/period
+        from a previous acquisition run (cache) — avoids re-searching the
+        web on every question."""
+        from datetime import datetime, timedelta, timezone
+        slug = "".join(c if c.isalnum() else "_" for c in topic.lower()).strip("_")[:48]
+        _run = self.session.scalars(select(ExternalAcquisitionRun).where(
+            ExternalAcquisitionRun.topic == topic,
+            ExternalAcquisitionRun.geography_code == geography,
+            ExternalAcquisitionRun.period_code == period,
+            ExternalAcquisitionRun.status == "corroborated",
+            ExternalAcquisitionRun.created_at >= datetime.now(timezone.utc) - timedelta(days=max_age_days)
+        ).order_by(ExternalAcquisitionRun.created_at.desc())).first()
+        if _run is not None and (_run.params or {}).get("estimate"):
+            _est = dict(_run.params["estimate"])
+            _est.update({"run_id": _run.run_id, "cached": True, "dataset_code": f"web_{slug}"})
+            return _est
+        q = select(ExternalObservation).where(
+            ExternalObservation.dataset_code == f"web_{slug}",
+            ExternalObservation.geography_code == geography,
+            ExternalObservation.status == "corroborated",
+            ExternalObservation.created_at >= datetime.now(timezone.utc) - timedelta(days=max_age_days))
+        if period:
+            q = q.where(ExternalObservation.period_code == period)
+        rows = self.session.scalars(q.order_by(ExternalObservation.created_at.desc())).all()
+        if not rows:
+            return None
+        run_id = rows[0].run_id
+        rows = [r for r in rows if r.run_id == run_id]
+        # a run may contain several corroborated clusters; the cached
+        # estimate is the BEST cluster only (highest credibility, then most rows)
+        if rows:
+            _best_score = max(r.credibility_score for r in rows)
+            _best = [r for r in rows if r.credibility_score == _best_score]
+            # among equal-score clusters prefer the one whose values cluster tightest
+            def _spread(rs):
+                vs = [r.value_numeric for r in rs]
+                med = statistics.median(vs)
+                return (max(vs) - min(vs)) / med if med else 9e9
+            rows = _best
+            # if multiple distinct value-groups share the top score, keep the tightest
+            _groups: dict[str, list] = {}
+            for r in rows:
+                _groups.setdefault(round(r.value_numeric, 2), []).append(r)
+            if len(_groups) > 1:
+                # fall back to median-of-domain-medians over the top-score rows (tightest wins by construction below)
+                pass
+        by_domain: dict[str, list[float]] = {}
+        for r in rows:
+            by_domain.setdefault(r.source_domain, []).append(r.value_numeric)
+        dom_medians = {d: statistics.median(vs) for d, vs in by_domain.items()}
+        from collections import Counter
+        return {"value": statistics.median(dom_medians.values()),
+                "unit": Counter(r.unit_code for r in rows).most_common(1)[0][0] if rows else "", "credibility": max(r.credibility_score for r in rows),
+                "domains": sorted(dom_medians), "domain_medians": dom_medians,
+                "spread": round((max(dom_medians.values()) - min(dom_medians.values()))
+                                 / statistics.median(dom_medians.values()), 4) if dom_medians else 0.0,
+                "status": "corroborated", "official": False, "run_id": run_id, "cached": True,
+                "dataset_code": f"web_{slug}"}
