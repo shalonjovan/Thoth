@@ -152,3 +152,26 @@ def test_price_flag_parsing():
     from thoth.layer3.understanding import parse_question
     assert parse_question("average onion price in india in january 2026").wants_absolute_price is True
     assert parse_question("What was onion inflation in January 2026?").wants_absolute_price is False
+
+
+def test_unloaded_topic_abstains_instead_of_substituting_cpi(session):
+    for q in ("What was GDP growth rate in India in 2025?",
+              "What was temperature in India in July 2025?"):
+        r = ask(session, q)
+        assert r["status"] == "ABSTAIN", (q, r["answer"])
+        assert "no loaded dataset" in r["answer"].lower()
+
+
+def test_comparison_uses_percentage_points_for_inflation(session):
+    r = ask(session, "Compare Tamil Nadu and All India headline inflation for October 2026.")
+    assert r["status"] == "ANSWERED"
+    assert "percentage points" in r["answer"]
+    dv = r["evidence_bundle"]["data_validation"]
+    assert dv["unit_match"] is True and dv["expected_unit"] == "percent"
+
+
+def test_rainfall_trend_uses_mm_not_points(session):
+    r = ask(session, "Show monthly rainfall in India from January 2025 to June 2025")
+    assert r["status"] == "ANSWERED", r["answer"]
+    assert "mm" in r["answer"]
+    assert "points" not in r["answer"]

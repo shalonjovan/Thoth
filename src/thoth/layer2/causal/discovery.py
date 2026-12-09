@@ -149,7 +149,8 @@ def discover(series_map: dict[str, AlignedSeries], *,
         cstats = {**cstats, "q_value": cq}
         gstats = {**gstats, "q_value": gq}
         base = dict(source=f"cpt:variable:{a}", target=f"cpt:variable:{b}",
-                    properties={"lag": {"value": 1, "unit": "months"},
+                    properties={"source_unit": desc[a].get("unit"), "target_unit": desc[b].get("unit"),
+                                "lag": {"value": 1, "unit": "months"},
                                 "temporal_scope": f"{tperiods[0]}_to_{tperiods[-1]}" if tperiods else "",
                                 "geography": geography,
                                 "frequency": desc[a].get("frequency", "monthly"),

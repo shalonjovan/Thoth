@@ -112,7 +112,7 @@ def series(session: Session, *, dataset_code: str, indicator_code: str,
             continue
         if sector is not None and (obs.dimensions or {}).get("sector") != sector:
             continue
-        out.append({"period_code": pcode, "value": obs.value_numeric,
+        out.append({"period_code": pcode, "value": obs.value_numeric, "unit": obs.unit_code,
                     "observation_id": obs.observation_id, "category_code": obs.category_code,
                     "dimensions": obs.dimensions})
     return sorted(out, key=lambda r: r["period_code"])

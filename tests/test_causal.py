@@ -112,3 +112,12 @@ def test_insufficient_sample_rejected():
     res = discover(smap)
     assert res["artifacts"] == []
     assert len(res["rejected"]) >= 1
+
+
+def test_edge_properties_carry_units():
+    x, y, z = _lagged_series()
+    smap = {"a": AlignedSeries("a", PERIODS, x.tolist(), _desc(unit="mm", measurement_type="rainfall_mm")),
+            "b": AlignedSeries("b", PERIODS, y.tolist(), _desc())}
+    res = discover(smap, expert_constraints={("a", "b"): "plausible"})
+    for art in res["artifacts"] + res["rejected"]:
+        assert "source_unit" in art.properties and "target_unit" in art.properties

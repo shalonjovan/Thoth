@@ -116,9 +116,9 @@ function renderAnswer(j){
     (plan.clarification_needed&&plan.clarification_needed.length?'\nclarifications:\n- '+plan.clarification_needed.join('\n- '):'');
   const obs=ev.observations||[];
   document.getElementById('evidenceDiv').innerHTML=obs.length?
-    '<table><tr><th>Period</th><th>Value</th><th>Release</th><th>Observation ID</th></tr>'+
-    obs.slice(0,60).map(o=>'<tr><td>'+esc(o.period||'')+'</td><td>'+esc(o.value)+'</td><td>'+esc(o.release_status||'')+'</td><td><code>'+esc((o.observation_id||'').slice(0,12))+'…</code></td></tr>').join('')+
-    (obs.length>60?'<tr><td colspan="4" class="muted">… '+(obs.length-60)+' more</td></tr>':'')+'</table>'
+    '<table><tr><th>Period</th><th>Value</th><th>Unit</th><th>Release</th><th>Observation ID</th></tr>'+
+    obs.slice(0,60).map(o=>'<tr><td>'+esc(o.period||'')+'</td><td>'+esc(o.value)+'</td><td>'+esc(o.unit||'')+'</td><td>'+esc(o.release_status||'')+'</td><td><code>'+esc((o.observation_id||'').slice(0,12))+'…</code></td></tr>').join('')+
+    (obs.length>60?'<tr><td colspan="5" class="muted">… '+(obs.length-60)+' more</td></tr>':'')+'</table>'
     :'<span class="muted">No observations (see plan / missing data).</span>';
   const ctx=ev.context||{};
   document.getElementById('calcDiv').innerHTML=

@@ -128,6 +128,24 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
     plan.operations = ops
     plan.validation_requirements = ["data_validator", "statistical_validator", "claim_validator"]
 
+    # absent-topic guard: if no loaded indicator matches the question and
+    # the parser found no CPI hint, abstain-by-plan instead of substituting
+    # whatever dataset happens to be primary (e.g. GDP/temperature -> CPI).
+    _no_match = (best is None or best[0] == 0) and parsed.indicator is None \
+        and not getattr(parsed, "wants_absolute_price", False) \
+        and parsed.category_code in (None, "GEN") \
+        and not any(k in qtext for k in ("cpi", "inflation", "index")) \
+        and parsed.intent not in ("METHODOLOGY", "AVAILABILITY", "HIERARCHY", "DATA_QUALITY")
+    if _no_match:
+        loaded = ", ".join(sorted({c["dataset_code"] for c in catalogue})) or "none"
+        inds = ", ".join(sorted({d["code"] for c in catalogue for d in (c.get("indicator_details") or [])})) or "none"
+        plan.missing_datasets.append({
+            "dataset": None,
+            "reason": (f"no loaded dataset/indicator matches this topic "
+                       f"(loaded datasets: {loaded}; indicators: {inds})"),
+            "handoff": "no value will be substituted from an unrelated dataset; "
+                       "register+ingest the relevant source first (see configs/sources/)"})
+
     # availability / gap detection against the catalogue (latest view)
     cpi = next((c for c in catalogue if c["dataset_code"] == plan.primary_dataset), None)
     if cpi and parsed.intent not in ("METHODOLOGY", "DATA_QUALITY", "AVAILABILITY"):

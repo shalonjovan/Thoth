@@ -42,7 +42,8 @@ def _ctx(session, plan):
 
 def _obs_bundle(rows, session=None):
     return [{"observation_id": r["observation_id"], "period": r["period_code"],
-             "value": r["value"], "release_status": period_release_status(r["period_code"], session)}
+             "value": r["value"], "unit": r.get("unit", ""),
+             "release_status": period_release_status(r["period_code"], session)}
             for r in rows]
 
 
@@ -152,9 +153,11 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     _nodes = {n["code"]: n for n in category_hierarchy(session)}
     cat_name = parsed.category_name or (_nodes[cat_code]["name"] if cat_code in _nodes else cat_code)
     _UNIT_DISPLAY = {"percent": "%", "mm": "mm", "index_points": "index points, base 2024=100"}
-    unit_label = _UNIT_DISPLAY.get(
-        next((d["unit"] for d in ds_entry.get("indicator_details") or [] if d["code"] == ind), ""),
-        next((d["unit"] for d in ds_entry.get("indicator_details") or [] if d["code"] == ind), ""))
+    unit_code = next((d["unit"] for d in ds_entry.get("indicator_details") or [] if d["code"] == ind), "")
+    unit_label = _UNIT_DISPLAY.get(unit_code, unit_code)
+    # differences: % -> percentage points (never bare "points"); index -> index points; mm -> mm
+    diff_unit = {"percent": "percentage points", "index_points": "index points",
+                 "mm": "mm"}.get(unit_code, unit_code or "units")
     sectors_present = dataset_sectors(session, DS, ind, geo)
     if parsed.sector in sectors_present:
         sec_f = parsed.sector
@@ -163,6 +166,8 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     else:
         sec_f = None
     sector_txt = f"{sec_f} sector" if sec_f else ""
+    sector_suffix = f", {sec_f} sector" if sec_f else " (all sectors)"
+    src_name = "MoSPI eSankhyiki CPI" if ind.startswith("CPI") else f"{DS} dataset"
 
     # forecast: no validated forecasting support in this slice
     if plan.intent == "PREDICTION":
@@ -281,7 +286,7 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                                    f"({cat_name}, {geo}, {parsed.sector}) in the source — the value is "
                                    f"absent, not zero. The CPI index for that month is "
                                    f"{alt.value_numeric:.2f} (base 2024=100), release status: {rel_a}. "
-                                   "Source: MoSPI eSankhyiki CPI."),
+                                   "Source: " + src_name + "."),
                         "evidence_bundle": {**base["evidence_bundle"],
                                             "observations": [{"observation_id": alt.observation_id,
                                                               "period": parsed.period_code,
@@ -298,7 +303,6 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                     "evidence_bundle": {**base["evidence_bundle"], "reason": "observation_not_found"}}
         rel = period_release_status(parsed.period_code, session)
         computed = [obs.value_numeric]
-        src_name = "MoSPI eSankhyiki CPI" if DS == plan.primary_dataset and ind.startswith("CPI") else f"{DS} dataset"
         answer = (f"{label} for {cat_name}, {geo.replace('_', ' ').title()}"
                   f"{', ' + sector_txt if sector_txt else ''}, "
                   f"{parsed.period_code}: {obs.value_numeric:.2f} "
@@ -334,7 +338,7 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                       f"Release status: {rel}. An actual ₹/kg price needs a complementary price "
                       f"dataset (e.g. AGMARKNET mandi modal prices or retail price monitoring), "
                       f"which is registered as a candidate source but not loaded yet. "
-                      f"Source: MoSPI eSankhyiki CPI.")
+                      f"Source: " + src_name + ".")
             bundle_extra["missing_datasets"] = [{
                 "dataset": "agmarknet_mandi (candidate, unverified endpoint)",
                 "reason": "absolute ₹/kg price not in loaded CPI data; CPI is an index (base 2024=100)",
@@ -379,8 +383,8 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                         "answer": "None of the named sectors are loaded for that period/geography.",
                         "evidence_bundle": {**base["evidence_bundle"], "reason": "sector_comparison_missing"}}
             answer = (f"{label} for {cat_name}, {geo}, {parsed.period_code}: " + "; ".join(parts) +
-                      f". Release status: {period_release_status(parsed.period_code or '', session)}. "
-                      "Source: MoSPI eSankhyiki CPI.")
+                      f" ({unit_label}). Release status: {period_release_status(parsed.period_code or '', session)}. "
+                      "Source: " + src_name + ".")
             bundle_extra = {"observations": obs_list,
                             "calculations": ["direct observation lookup per sector"]}
         else:
@@ -398,8 +402,8 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
             diff = round(o1.value_numeric - o2.value_numeric, 2)
             computed = [o1.value_numeric, o2.value_numeric, diff]
             answer = (f"For {parsed.period_code} ({parsed.sector}): {geo} = {o1.value_numeric:.2f}, "
-                      f"{g2} = {o2.value_numeric:.2f}; difference = {diff:.2f} points. "
-                      f"Release status: {period_release_status(parsed.period_code, session)}. Source: MoSPI eSankhyiki CPI.")
+                      f"{g2} = {o2.value_numeric:.2f}; difference = {diff:.2f} {diff_unit}. "
+                      f"Release status: {period_release_status(parsed.period_code, session)}. Source: {src_name}.")
             bundle_extra = {"observations": [_obs_bundle([{"observation_id": o.observation_id, "period_code": parsed.period_code, "value": o.value_numeric}])[0] for o in (o1, o2)],
                             "calculations": [f"{o1.value_numeric:.2f} − {o2.value_numeric:.2f} = {diff:.2f}"]}
 
@@ -416,9 +420,9 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                 answer = (f"CPI inflation (YoY) is not published in the source for "
                           f"{parsed.period_start} to {parsed.period_end} ({cat_name}, {geo}) — "
                           f"absent, not zero. CPI index over that window: {t['start']} = {t['start_value']:.2f} to "
-                          f"{t['end']} = {t['end_value']:.2f} (change {t['change']:+.2f} points over {t['n']} months; "
+                          f"{t['end']} = {t['end_value']:.2f} (change {t['change']:+.2f} index points over {t['n']} months; "
                           f"highest {t['max']['period']} = {t['max']['value']:.2f}, lowest {t['min']['period']} = {t['min']['value']:.2f}). "
-                          "Source: MoSPI eSankhyiki CPI.")
+                          "Source: " + src_name + ".")
                 bundle_extra = {"observations": _obs_bundle(irows, session),
                                 "calculations": ["YoY absent in source for window; index trend reported instead"]}
                 rows = irows  # skip the both-measures block below
@@ -451,12 +455,12 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                 parts.append(f"YoY inflation in {parsed.period_start} was {yoy_row['value']:.2f}%")
                 computed.append(yoy_row['value'])
             if mom_val is not None:
-                parts.append(f"month-on-month index change was {mom_val:+.2f} points")
+                parts.append(f"month-on-month index change was {mom_val:+.2f} index points")
                 computed.append(mom_val)
             if parts:
                 answer = (f"For {cat_name}, {geo} ({parsed.sector}): " + "; ".join(parts) +
                           ". Both measures are stated so nothing is silently assumed. "
-                          "Source: MoSPI eSankhyiki CPI.")
+                          "Source: " + src_name + ".")
                 bundle_extra = {"observations": _obs_bundle(rows, session),
                                 "calculations": ["YoY as published; MoM = index_t − index_{t−1}"]}
             else:
@@ -475,10 +479,10 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
         elif not (ind == "CPI_INFLATION_YOY" and bundle_extra.get("observations")):
             t = stats.trend_summary(rows)
             computed = [t["start_value"], t["end_value"], t["change"], t["min"]["value"], t["max"]["value"]]
-            answer = (f"{label} for {cat_name}, {geo}, {parsed.sector}: {t['start']} = {t['start_value']:.2f} to "
-                      f"{t['end']} = {t['end_value']:.2f} (change {t['change']:+.2f} points over {t['n']} months). "
+            answer = (f"{label} for {cat_name}, {geo}{sector_suffix}: {t['start']} = {t['start_value']:.2f} to "
+                      f"{t['end']} = {t['end_value']:.2f} (change {t['change']:+.2f} {diff_unit} over {t['n']} months). "
                       f"Highest: {t['max']['period']} ({t['max']['value']:.2f}); lowest: {t['min']['period']} ({t['min']['value']:.2f}). "
-                      "Source: MoSPI eSankhyiki CPI.")
+                      "Source: " + src_name + ".")
             bundle_extra = {"observations": _obs_bundle(rows, session), "calculations": ["start/end/min/max over retrieved monthly observations"]}
 
     elif plan.intent in ("EXPLANATION", "CAUSAL_ANALYSIS"):
@@ -513,10 +517,14 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                 comp_label = next((d["name"] for d in comp_entry.get("indicator_details") or []
                                    if d["code"] == plan.complementary_indicator),
                                   plan.complementary_indicator)
+                _comp_unit = next((d["unit"] for d in comp_entry.get("indicator_details") or []
+                                   if d["code"] == plan.complementary_indicator), "")
+                _comp_diff = {"percent": "percentage points", "index_points": "index points",
+                              "mm": "mm"}.get(_comp_unit, _comp_unit or "units")
                 factor_lines.append(
                     f"{comp_label} [{plan.complementary_dataset}]{official_note} over the same window: "
-                    f"{rt['start']} = {rt['start_value']:.2f} to {rt['end']} = {rt['end_value']:.2f} "
-                    f"(change {rt['change']:+.2f}).")
+                    f"{rt['start']} = {rt['start_value']:.2f} to {rt['end']} = {rt['end_value']:.2f} {_comp_unit} "
+                    f"(change {rt['change']:+.2f} {_comp_diff}).")
                 computed += [rt["start_value"], rt["end_value"], rt["change"]]
         computed += [t["start_value"], t["end_value"], t["change"]]
         # catalogue-wide causal-edge listing (counts / strongest / scope questions)
@@ -567,7 +575,7 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
         answer = (
             f"Observed movement: {label} for {cat_name}, {geo}, {parsed.sector} sector moved from "
             f"{t['start_value']:.2f} ({t['start']}) to {t['end_value']:.2f} ({t['end']}), "
-            f"a change of {t['change']:+.2f} points. That is the measured change; earlier data remain "
+            f"a change of {t['change']:+.2f} {diff_unit}. That is the measured change; earlier data remain "
             "available in the evidence bundle.\n"
             + ("\n".join(factor_lines) + "\n" if factor_lines else "")
             + "Graph evidence considered:\n" + ("\n".join(ev_lines) if ev_lines else "- none loaded")
@@ -615,7 +623,12 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
         f"AND o.category_code='{parsed.category_code}' AND o.dimensions->>'sector'='{parsed.sector}' "
         f"AND o.period BETWEEN '{parsed.period_start}' AND '{parsed.period_end}' "
         "(latest published release view; equivalent ORM query — see evidence observations)")
+    _obs_units = sorted({o.get("unit", "") for o in bundle_extra.get("observations", []) if o.get("unit")})
     return {**base, "status": "ANSWERED", "answer": answer,
             "evidence_bundle": {**base["evidence_bundle"], **bundle_extra,
                                 "query_summary": query_summary, "query_sql_like": sql_like,
+                                "data_validation": {
+                                    "indicator": ind, "expected_unit": unit_code,
+                                    "units_in_evidence": _obs_units,
+                                    "unit_match": (not _obs_units) or unit_code in _obs_units},
                                 "claim_validation": vals}}
