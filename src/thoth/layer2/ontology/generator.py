@@ -1,0 +1,163 @@
+"""Deterministic ontology generation from canonical metadata (§13 steps 1-8).
+
+This mirrors the *shape* of the NVIDIA Auto Ontology output (concepts,
+attributes/metrics, hierarchies, physical mappings) with rules over the
+canonical model, so the slice runs offline and reproducibly. The
+`AutoOntologyAdapter` (auto_ontology_adapter.py) is the boundary where the
+real NVIDIA generator plugs in when available; its output must pass the
+same validation here before publication.
+"""
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from thoth.canonical.models import (
+    ClassificationNode, Dataset, Geography, Indicator, Observation,
+)
+from thoth.canonical.store import latest_observations
+from thoth.layer2.ontology.models import (
+    Concept, ConceptMapping, OntologyArtifact, OntologyArtifactRow, OntologyRelation,
+)
+
+GENERATOR_VERSION = "thoth-ontology-rules-1.0"
+
+METRIC_DEFINITIONS = {
+    "CPI_INFLATION_YOY": "Year-on-year percentage change of the CPI index vs the same month previous year: 100*(idx_t/idx_t-12 - 1).",
+    "CPI_INDEX": "CPI index level, base 2024=100.",
+    "RAINFALL_MM": "Total rainfall in the month, millimetres (fixture series — not official).",
+}
+
+
+def _cid(kind: str, key: str) -> str:
+    return f"cpt:{kind}:{key}"
+
+
+class OntologyBuilder:
+    def build(self, session: Session, dataset_code: str,
+              existing: OntologyArtifact | None = None) -> OntologyArtifact:
+        ds = session.scalar(select(Dataset).where(Dataset.code == dataset_code))
+        if ds is None:
+            raise ValueError(f"unknown dataset: {dataset_code}")
+        concepts: dict[str, Concept] = {c.concept_id: c for c in (existing.concepts if existing else [])}
+        mappings: dict[str, ConceptMapping] = {m.concept_id: m for m in (existing.mappings if existing else [])}
+        relations: dict[tuple, OntologyRelation] = {
+            (r.source_id, r.target_id, r.relation_type): r for r in (existing.relations if existing else [])}
+
+        def add_concept(c: Concept):
+            concepts.setdefault(c.concept_id, c)
+
+        def add_mapping(m: ConceptMapping):
+            mappings.setdefault(m.concept_id, m)
+
+        def add_rel(r: OntologyRelation):
+            relations.setdefault((r.source_id, r.target_id, r.relation_type), r)
+
+        ds_cpt = _cid("dataset", dataset_code)
+        add_concept(Concept(concept_id=ds_cpt, kind="dataset", label=ds.title,
+                            definition=ds.description,
+                            properties={"frequency": ds.frequency, "official": ds.official,
+                                        "domain": ds.domain}))
+        add_mapping(ConceptMapping(concept_id=ds_cpt, table="observation", column="release_id",
+                                   note="observations join via dataset_release.dataset_id"))
+
+        obs = latest_observations(session, dataset_code=dataset_code)
+        ind_ids = sorted({o.indicator_id for o in obs})
+        for ind in session.scalars(select(Indicator).where(Indicator.indicator_id.in_(ind_ids))).all():
+            c = _cid("indicator", ind.code)
+            add_concept(Concept(concept_id=c, kind="indicator", label=ind.name,
+                                definition=METRIC_DEFINITIONS.get(ind.code, ind.definition),
+                                properties={"unit": ind.unit_code, "base_year": ind.base_year,
+                                            "measurement_type": ind.measurement_type}))
+            add_mapping(ConceptMapping(concept_id=c, table="observation", column="value_numeric",
+                                       note=f"indicator_id -> indicator.code='{ind.code}'"))
+            add_rel(OntologyRelation(source_id=c, target_id=ds_cpt, relation_type="MEASURED_IN"))
+            u = _cid("unit", ind.unit_code)
+            add_concept(Concept(concept_id=u, kind="unit", label=ind.unit_code,
+                                properties={"dimension": ind.unit_code}))
+            add_rel(OntologyRelation(source_id=c, target_id=u, relation_type="HAS_UNIT"))
+
+        period_cpt = _cid("period", "month")
+        add_concept(Concept(concept_id=period_cpt, kind="period", label="Reference period (month)",
+                            definition="Observation reference month; see time_period table."))
+        add_mapping(ConceptMapping(concept_id=period_cpt, table="observation", column="period_id"))
+        for gcode in sorted({o.geography_id for o in obs}):
+            g = session.scalar(select(Geography).where(Geography.code == gcode))
+            gc = _cid("geography", gcode)
+            add_concept(Concept(concept_id=gc, kind="geography",
+                                label=g.name if g else gcode,
+                                definition=f"Geography level: {g.level if g else 'unknown'}."))
+            add_mapping(ConceptMapping(concept_id=gc, table="observation", column="geography_id",
+                                       note=f"value='{gcode}'"))
+            if g and g.parent_code:
+                pc = _cid("geography", g.parent_code)
+                add_concept(Concept(concept_id=pc, kind="geography", label=g.parent_code))
+                add_rel(OntologyRelation(source_id=gc, target_id=pc, relation_type="PART_OF"))
+
+        # Classification hierarchy (CPI item hierarchy in the full API; division level in fixtures)
+        nodes = session.scalars(select(ClassificationNode)).all() if dataset_code == "mospi_cpi" else []
+        seen_codes = sorted({o.category_code for o in obs if o.category_code})
+        node_by_code = {n.code: n for n in nodes}
+        for code in seen_codes:
+            n = node_by_code.get(code)
+            cc = _cid("category", code)
+            add_concept(Concept(concept_id=cc, kind="category",
+                                label=n.name if n else code,
+                                properties={"level": n.level if n else "unknown", "system": "cpi_item"}))
+            add_mapping(ConceptMapping(concept_id=cc, table="observation", column="category_code",
+                                       note=f"value='{code}'"))
+            if n and n.parent_code:
+                pc = _cid("category", n.parent_code)
+                add_concept(Concept(concept_id=pc, kind="category", label=n.parent_code))
+                add_rel(OntologyRelation(source_id=cc, target_id=pc, relation_type="PART_OF"))
+
+        n_existing = session.query(OntologyArtifactRow).filter_by(dataset_code=dataset_code).count()
+        version = f"{dataset_code}-v{n_existing + 1}"
+        artifact_id = "ont-" + hashlib.sha256(
+            f"{version}|{sorted(concepts)}".encode()).hexdigest()[:12]
+        artifact = OntologyArtifact(
+            artifact_id=artifact_id, version=version, dataset_code=dataset_code,
+            concepts=sorted(concepts.values(), key=lambda c: c.concept_id),
+            mappings=sorted(mappings.values(), key=lambda m: m.concept_id),
+            relations=sorted(relations.values(), key=lambda r: (r.source_id, r.target_id, r.relation_type)),
+            provenance={"dataset_code": dataset_code, "generator": GENERATOR_VERSION,
+                        "generated_at": datetime.now(timezone.utc).isoformat(),
+                        "existing_version": existing.version if existing else None,
+                        "observations_mapped": len(obs)})
+        artifact.validation = validate_ontology(artifact)
+        artifact.status = "published" if artifact.validation["valid"] else "needs_review"
+        return artifact
+
+    def publish(self, session: Session, artifact: OntologyArtifact) -> OntologyArtifactRow:
+        row = OntologyArtifactRow(artifact_id=artifact.artifact_id, version=artifact.version,
+                                  dataset_code=artifact.dataset_code,
+                                  payload=artifact.model_dump(), status=artifact.status)
+        session.add(row); session.commit()
+        return row
+
+    def latest(self, session: Session, dataset_code: str) -> OntologyArtifact | None:
+        row = session.scalars(select(OntologyArtifactRow).where(
+            OntologyArtifactRow.dataset_code == dataset_code).order_by(
+            OntologyArtifactRow.created_at.desc())).first()
+        return OntologyArtifact(**row.payload) if row else None
+
+
+def validate_ontology(a: OntologyArtifact) -> dict:
+    """§13 step 6-7: missing concepts, broken mappings, dangling parents."""
+    issues: list[str] = []
+    ids = [c.concept_id for c in a.concepts]
+    if len(ids) != len(set(ids)):
+        issues.append("duplicate canonical concept IDs")
+    idset = set(ids)
+    mapped = {m.concept_id for m in a.mappings}
+    for c in a.concepts:
+        if c.kind in ("indicator", "geography", "category", "period") and c.concept_id not in mapped:
+            issues.append(f"concept without physical mapping: {c.concept_id}")
+    for r in a.relations:
+        if r.source_id not in idset or r.target_id not in idset:
+            issues.append(f"relation endpoint not a concept: {r.source_id} -> {r.target_id}")
+    return {"valid": not issues, "issues": issues, "concepts": len(ids),
+            "mappings": len(mapped), "relations": len(a.relations)}
