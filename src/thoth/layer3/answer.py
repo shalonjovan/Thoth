@@ -308,6 +308,39 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                                            "period": parsed.period_code, "value": obs.value_numeric,
                                            "release_status": rel}],
                         "calculations": ["direct observation lookup (no transformation)"]}
+        # absolute-price questions: CPI has no ₹/kg — say so, give the index
+        if getattr(parsed, "wants_absolute_price", False):
+            yoy_obs = find_observation(session, dataset_code=DS, indicator_code="CPI_INFLATION_YOY",
+                                       geography_code=geo, period_code=parsed.period_code or "",
+                                       category_code=parsed.category_code or "GEN", sector=sec_f)
+            prior_code = None
+            if parsed.period_code and len(parsed.period_code) == 7:
+                prior_code = f"{int(parsed.period_code[:4]) - 1}{parsed.period_code[4:]}"
+            prior_obs = find_observation(session, dataset_code=DS, indicator_code=ind,
+                                         geography_code=geo, period_code=prior_code or "",
+                                         category_code=parsed.category_code or "GEN", sector=sec_f) if prior_code else None
+            computed = [obs.value_numeric]
+            extra = ""
+            if yoy_obs is not None and yoy_obs.value_numeric is not None:
+                computed.append(yoy_obs.value_numeric)
+                extra += f" Its year-on-year change was {yoy_obs.value_numeric:+.2f}%"
+                if prior_obs is not None and prior_obs.value_numeric is not None:
+                    computed.append(prior_obs.value_numeric)
+                    extra += f" (index in {prior_code} was {prior_obs.value_numeric:.2f})"
+            answer = (f"CPI does not publish an absolute {cat_name} price in ₹/kg, so an average "
+                      f"market price cannot be quoted from CPI data. What CPI does publish for "
+                      f"{cat_name}, {geo.replace('_', ' ').title()}, {parsed.period_code} is the index "
+                      f"(base 2024=100): {obs.value_numeric:.2f}.{extra} "
+                      f"Release status: {rel}. An actual ₹/kg price needs a complementary price "
+                      f"dataset (e.g. AGMARKNET mandi modal prices or retail price monitoring), "
+                      f"which is registered as a candidate source but not loaded yet. "
+                      f"Source: MoSPI eSankhyiki CPI.")
+            bundle_extra["missing_datasets"] = [{
+                "dataset": "agmarknet_mandi (candidate, unverified endpoint)",
+                "reason": "absolute ₹/kg price not in loaded CPI data; CPI is an index (base 2024=100)",
+                "handoff": "verify AGMARKNET/retail-price endpoint, then ingest via download connector"}]
+            bundle_extra["calculations"] = ["index level as published; YoY change as published (no ₹/kg conversion possible from CPI alone)"]
+
         # dual-measure questions ("index and inflation") answer both series
         ql = question.lower()
         if "index" in ql and "inflation" in ql and ind in ("CPI_INDEX", "CPI_INFLATION_YOY"):

@@ -118,6 +118,13 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
     }.get(parsed.intent, ["retrieve_observation"])
     if parsed.measurement == "MOM_CHANGE":
         ops = ["retrieve_monthly_observations", "calculate_mom_change"]
+    if getattr(parsed, "wants_absolute_price", False):
+        # CPI has no ₹/kg series: report the index level and name the gap.
+        inds = (primary or {}).get("indicators") or []
+        idx_like = next((i for i in inds if i.endswith("INDEX")), None)
+        if idx_like:
+            plan.indicator_code = idx_like
+        ops = ops + ["report_index_with_absolute_price_gap"]
     plan.operations = ops
     plan.validation_requirements = ["data_validator", "statistical_validator", "claim_validator"]
 

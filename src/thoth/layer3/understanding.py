@@ -52,6 +52,7 @@ class ParsedQuery(BaseModel):
     period_start: str | None = None
     period_end: str | None = None
     comparison_geography: str | None = None
+    wants_absolute_price: bool = False  # 'average price', 'price per kg' — NOT an inflation rate
     ambiguities: list[str] = Field(default_factory=list)
 
 
@@ -160,6 +161,12 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
                               "if you can, a period — otherwise I will use the latest loaded month")
     # (Missing period alone is NOT an ambiguity: the answer layer defaults to
     # the latest loaded month and says so explicitly.)
+
+    # absolute-price intent: "average onion price", "price per kg", "rs/kg".
+    # CPI publishes an index, not ₹/kg — flagging this prevents silently
+    # substituting an inflation rate for a price level.
+    if re.search(r"\b(price|prices|per kg|per kilo|rs\.?|rupees)\b", t) and "inflation" not in t:
+        pq.wants_absolute_price = True
 
     # generic indicator hints (planner validates against loaded catalogue)
     if "rain" in t:

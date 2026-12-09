@@ -137,3 +137,18 @@ def test_food_causal_still_cpi_with_rainfall_factor(session):
     assert r["status"] == "ANSWERED", r["answer"]
     assert r["plan"]["primary_dataset"] == "mospi_cpi"
     assert "rainfall" in r["answer"].lower()  # complementary dataset considered generically
+
+
+def test_average_price_question_does_not_substitute_inflation(session):
+    r = ask(session, "What was the average price of Food and beverages in India in October 2026?")
+    assert r["status"] == "ANSWERED", r["answer"]
+    assert "does not publish an absolute" in r["answer"]
+    assert "112.78" in r["answer"]  # food CPI index level, not a ₹ price
+    assert "8.51" in r["answer"]    # YoY labelled as YoY change, not as the price
+    assert r["evidence_bundle"].get("missing_datasets")
+
+
+def test_price_flag_parsing():
+    from thoth.layer3.understanding import parse_question
+    assert parse_question("average onion price in india in january 2026").wants_absolute_price is True
+    assert parse_question("What was onion inflation in January 2026?").wants_absolute_price is False
