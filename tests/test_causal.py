@@ -1,0 +1,101 @@
+import math
+
+import numpy as np
+import pytest
+
+from thoth.layer2.causal.discovery import AlignedSeries, discover
+from thoth.layer2.causal.stats import bh_fdr, f_sf, granger, pearson
+
+PERIODS = [f"2025-{i:02d}" if i <= 12 else f"2026-{i-12:02d}" for i in range(1, 25)]
+
+
+def _desc(**kw):
+    d = {"frequency": "monthly", "geography_level": "country", "unit": "index_points",
+         "measurement_type": "index"}
+    d.update(kw); return d
+
+
+def _lagged_series(seed=7, n=24):
+    rng = np.random.default_rng(seed)
+    x = np.cumprod(1 + rng.normal(0.01, 0.02, n)) * 100
+    y = np.empty(n); y[0] = 100.0
+    for t in range(1, n):
+        # y growth driven by lagged x growth
+        y[t] = y[t - 1] * (1 + 0.8 * (x[t - 1] / x[t - 2] - 1 if t >= 2 else 0.01)
+                           + rng.normal(0, 0.003))
+    z = np.cumprod(1 + rng.normal(0.005, 0.005, n)) * 100  # unrelated-ish
+    return x, y, z
+
+
+def test_granger_f_sf_sanity():
+    F, p, n = granger([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], [1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], lag=1)
+    assert 0 <= p <= 1 and F >= 0
+    assert f_sf(0.0, 1, 10) == 1.0
+
+
+def test_bh_fdr_monotone():
+    q = bh_fdr([0.01, 0.04, 0.03, 0.5])
+    assert q[0] <= q[2] <= q[1] <= q[3] <= 1.0
+
+
+def test_lagged_relationship_classified_predicts_or_influences_never_causes():
+    x, y, z = _lagged_series()
+    smap = {
+        "candidate_driver": AlignedSeries("candidate_driver", PERIODS, x.tolist(), _desc()),
+        "headline": AlignedSeries("headline", PERIODS, y.tolist(), _desc()),
+        "unrelated": AlignedSeries("unrelated", PERIODS, z.tolist(), _desc()),
+    }
+    res = discover(smap, expert_constraints={("candidate_driver", "headline"): "plausible"})
+    assert res["diagnostics"]["compatible"]
+    arts = {(a.source, a.target): a for a in res["artifacts"]}
+    key = ("cpt:variable:candidate_driver", "cpt:variable:headline")
+    if key in arts:  # may be PREDICTS or INFLUENCES depending on robustness draw; never CAUSES
+        a = arts[key]
+        assert a.relation_type in ("PREDICTS", "INFLUENCES")
+        assert a.evidence_status in ("ASSOCIATION_SUPPORTED", "CAUSAL_HYPOTHESIS")
+        assert a.constraints["causal_claim_allowed"] is False
+        assert a.properties["lag"] == {"value": 1, "unit": "months"}
+        assert "q_value" in a.statistics["granger"]
+    # global invariant: no CAUSES without strong identification
+    assert all(a.relation_type != "CAUSES" for a in res["artifacts"])
+    assert all(a.evidence_status != "CAUSAL_EFFECT_SUPPORTED" for a in res["artifacts"])
+
+
+def test_forbidden_edge_rejected_and_recorded():
+    x, y, z = _lagged_series()
+    smap = {"a": AlignedSeries("a", PERIODS, x.tolist(), _desc()),
+            "b": AlignedSeries("b", PERIODS, y.tolist(), _desc())}
+    res = discover(smap, expert_constraints={("a", "b"): "forbidden"})
+    rej = {(r.source, r.target) for r in res["rejected"]}
+    assert ("cpt:variable:a", "cpt:variable:b") in rej
+    assert all(a.source != "cpt:variable:a" or a.target != "cpt:variable:b" for a in res["artifacts"])
+
+
+def test_strong_identification_only_path_to_causes():
+    x, y, z = _lagged_series(seed=11)
+    smap = {"a": AlignedSeries("a", PERIODS, x.tolist(), _desc()),
+            "b": AlignedSeries("b", PERIODS, y.tolist(), _desc())}
+    res = discover(smap, identification={("a", "b"): "regression_adjustment"})
+    # regression adjustment estimates the effect but must NOT upgrade to CAUSES
+    assert all(a.relation_type != "CAUSES" for a in res["artifacts"])
+    est = [a for a in res["artifacts"] if a.evidence_assessment.causal_effect.estimated]
+    for a in est:
+        assert a.constraints["causal_claim_allowed"] is False
+        assert a.evidence_assessment.causal_effect.estimate is not None
+
+
+def test_frequency_mismatch_refused():
+    x, y, z = _lagged_series()
+    smap = {"monthly_var": AlignedSeries("monthly_var", PERIODS, x.tolist(), _desc()),
+            "annual_var": AlignedSeries("annual_var", PERIODS, y.tolist(), _desc(frequency="annual"))}
+    res = discover(smap)
+    assert res["diagnostics"]["compatible"] is False
+    assert res["artifacts"] == []
+
+
+def test_insufficient_sample_rejected():
+    smap = {"a": AlignedSeries("a", PERIODS[:6], [100, 101, 102, 103, 104, 105], _desc()),
+            "b": AlignedSeries("b", PERIODS[:6], [100, 100, 101, 101, 102, 102], _desc())}
+    res = discover(smap)
+    assert res["artifacts"] == []
+    assert len(res["rejected"]) >= 1
