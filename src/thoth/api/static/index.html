@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Thoth — Statistical Intelligence</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:880px;padding:0 1rem;color:#14213d}
+textarea{width:100%;height:72px} button{margin:.5rem 0;padding:.4rem 1rem}
+pre{background:#f1f4f8;padding:1rem;white-space:pre-wrap;border-radius:6px}
+.badge{display:inline-block;padding:.1rem .5rem;border-radius:4px;background:#14213d;color:#fff;font-size:.8rem}
+</style></head><body>
+<h1>Thoth — AI-First Statistical Intelligence</h1>
+<p>MoSPI CPI (base 2024=100) anchor · ask a factual, trend, comparison or explanation question.
+Ambiguous measures are clarified; unsupported causal claims are refused.</p>
+<textarea id="q" placeholder="e.g. What was the CPI inflation for All India, Combined sector, in October 2026?"></textarea><br>
+<button id="ask">Ask</button> <button id="cat">Catalogue</button> <button id="graph">Graph</button>
+<div id="out"></div>
+<script>
+const out=document.getElementById('out');
+async function show(url,opts){out.innerHTML='<p>…</p>';
+  const r=await fetch(url,opts); const j=await r.json();
+  out.innerHTML='<span class="badge">'+(j.status||'ok')+'</span><pre></pre>';
+  out.querySelector('pre').textContent=JSON.stringify(j,null,2);}
+document.getElementById('ask').onclick=()=>show('/ask',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({question:document.getElementById('q').value})});
+document.getElementById('cat').onclick=()=>show('/catalogue');
+document.getElementById('graph').onclick=()=>show('/graph/latest');
+</script></body></html>
