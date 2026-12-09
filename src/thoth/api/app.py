@@ -267,7 +267,8 @@ def ask_ep(body: AskRequest):
         s.close()
 
 
-ONTOLOGY_EDGE_TYPES = {"PART_OF", "MEASURED_BY", "MEASURED_FOR", "MEASURED_IN", "HAS_UNIT"}
+ONTOLOGY_EDGE_TYPES = {"PART_OF", "MEASURED_BY", "MEASURED_FOR", "MEASURED_IN", "HAS_UNIT",
+                       "ATTRIBUTE_OF", "SEMANTIC_FK"}
 CAUSAL_EDGE_TYPES = {"CORRELATED_WITH", "PREDICTS", "INFLUENCES", "CAUSES"}
 
 
@@ -377,6 +378,39 @@ def external_ep(dataset_code: str):
         from thoth.layer1.external import ExternalAcquisitionService
         return {"dataset_code": dataset_code,
                 "observations": ExternalAcquisitionService(s).observations(dataset_code)}
+    finally:
+        s.close()
+
+
+class OntologyBuildRequest(BaseModel):
+    dataset_code: str
+    engine: str = "auto"       # auto (NVIDIA Auto Ontology) | rules
+    fallback: str = "rules"    # rules | raise
+
+
+@app.post("/ontology/build")
+def ontology_build_ep(body: OntologyBuildRequest,
+                      x_thoth_token: str | None = Header(default=None)):
+    """Component A build: engine=auto exports the compiled Auto Ontology
+    semantic layer for the mapped catalog database and publishes it as a
+    validated ontology artifact (provenance records the engine)."""
+    _require_token(x_thoth_token)
+    bootstrap()
+    s = get_factory()()
+    try:
+        from thoth.layer2.ontology.generator import OntologyBuilder
+        builder = OntologyBuilder()
+        try:
+            art = builder.build(s, body.dataset_code, engine=body.engine, fallback=body.fallback)
+        except Exception as e:
+            return JSONResponse(status_code=502, content={"error": str(e)[:400]})
+        builder.publish(s, art)
+        return {"dataset_code": body.dataset_code, "version": art.version,
+                "engine": art.provenance.get("engine"), "status": art.status,
+                "validation": art.validation,
+                "counts": {"concepts": len(art.concepts), "mappings": len(art.mappings),
+                           "relations": len(art.relations)},
+                "provenance": art.provenance}
     finally:
         s.close()
 

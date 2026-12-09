@@ -37,7 +37,17 @@ def build_demo_graph(session: Session) -> dict:
     builder = OntologyBuilder()
     ontologies = []
     for code in sorted(present):
-        art = builder.build(session, code)
+        # Component A: NVIDIA Auto Ontology terms (when its stack is
+        # reachable) PLUS deterministic canonical concepts (variables etc.
+        # that causal artifacts attach to). AO-only datasets still get the
+        # rules artifact so endpoints resolve; provenance records engines.
+        try:
+            art_auto = builder.build(session, code, engine="auto", fallback="raise")
+            builder.publish(session, art_auto)
+            ontologies.append(art_auto)
+        except Exception:
+            pass  # fall through to rules-only below
+        art = builder.build(session, code, engine="rules")
         builder.publish(session, art)
         ontologies.append(art)
 

@@ -37,8 +37,58 @@ def _cid(kind: str, key: str) -> str:
 
 
 class OntologyBuilder:
+    def __init__(self, client=None):
+        self._client = client  # injectable Auto Ontology client (tests/fakes)
+
+    def _client_or_default(self):
+        if self._client is not None:
+            return self._client
+        from thoth.layer2.ontology.auto_client import AutoOntologyClient
+        return AutoOntologyClient()
+
+    def build_auto(self, session: Session, dataset_code: str,
+                   database_name: str | None = None) -> OntologyArtifact:
+        """Component A via NVIDIA Auto Ontology: export the compiled
+        semantic layer for the mapped catalog database and convert it.
+        Raises AutoOntologyUnavailable when the stack is unreachable."""
+        from thoth.layer2.ontology.auto_client import AutoOntologyUnavailable
+        client = self._client_or_default()
+        db_name = database_name or {"mospi_cpi": "mospi_ab"}.get(dataset_code, dataset_code)
+        db = client.find_database(db_name)
+        if db is None:
+            raise AutoOntologyUnavailable(
+                f"Auto Ontology catalog has no database '{db_name}' "
+                f"(available: {[d.get('name') for d in client.list_databases()]})")
+        doc, digest = client.export_model(db["id"])
+        from thoth.layer2.ontology.convert import export_to_artifact
+        art = export_to_artifact(doc, dataset_code, database_id=db["id"],
+                                 database_name=db.get("name", db_name), export_sha256=digest)
+        n_existing = session.query(OntologyArtifactRow).filter_by(dataset_code=dataset_code).count()
+        art.version = f"{dataset_code}-v{n_existing + 1}"
+        art.artifact_id = "ont-" + __import__("hashlib").sha256(
+            f"{art.version}|{digest}".encode()).hexdigest()[:12]
+        art.validation = validate_ontology(art)
+        art.status = "published" if art.validation["valid"] else "needs_review"
+        art.provenance["database_name"] = db.get("name", db_name)
+        return art
+
     def build(self, session: Session, dataset_code: str,
-              existing: OntologyArtifact | None = None) -> OntologyArtifact:
+              existing: OntologyArtifact | None = None,
+              engine: str = "rules", fallback: str = "raise") -> OntologyArtifact:
+        if engine == "auto":
+            try:
+                return self.build_auto(session, dataset_code)
+            except Exception as e:
+                if fallback != "rules":
+                    raise
+                art = self._build_rules(session, dataset_code, existing)
+                art.provenance["fallback_from"] = "nvidia-auto-ontology"
+                art.provenance["fallback_reason"] = str(e)[:300]
+                return art
+        return self._build_rules(session, dataset_code, existing)
+
+    def _build_rules(self, session: Session, dataset_code: str,
+                     existing: OntologyArtifact | None = None) -> OntologyArtifact:
         ds = session.scalar(select(Dataset).where(Dataset.code == dataset_code))
         if ds is None:
             raise ValueError(f"unknown dataset: {dataset_code}")

@@ -1,5 +1,11 @@
 """Boundary to NVIDIA Auto Ontology (§18, §20) — inspected, NOT vendored.
 
+UPDATE: a real HTTP client now lives in auto_client.py
+(AutoOntologyClient: sign-in -> catalog databases -> model export ->
+convert.export_to_artifact). OntologyBuilder(engine="auto") uses it
+live (verified against the running stack); this module keeps the
+protocol + inspected-paths record.
+
 Inspected in ~/coding/projects/ontology/auto-ontology (commit 00d9e2d):
 - retrieval/text_to_sql/react/{run_sql.py,prompts.py,agent.py,loop.py,...}
   (ontology retrieve -> run_sql validation -> submit; answerability checks)

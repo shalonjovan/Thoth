@@ -77,7 +77,11 @@ unsupported causal wording or invented numbers → claim validator flags.
   sector comparison, release calendar) apply only when the resolved
   dataset actually carries those indicators/dimensions.
 - Rainfall is a labelled synthetic fixture, never official data.
-- Auto Ontology is an inspected adapter boundary, not vendored; the
-  deterministic ontology builder is the running default.
+- Component A uses NVIDIA Auto Ontology when its stack is reachable
+  (export of the compiled `mospi_ab` semantic layer via
+  `layer2/ontology/auto_client.py` → `convert.py`; live-verified:
+  11 terms / 122 attributes). The deterministic rules builder remains
+  the fallback and supplies canonical variable concepts. Build/rebuild
+  via `POST /ontology/build`.
 - `CAUSES` requires a recorded strong identification strategy — none is
   claimed anywhere in this slice.
