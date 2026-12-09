@@ -114,6 +114,26 @@ class OntologyBuilder:
                 add_concept(Concept(concept_id=pc, kind="category", label=n.parent_code))
                 add_rel(OntologyRelation(source_id=cc, target_id=pc, relation_type="PART_OF"))
 
+        # Variable concepts: (indicator x category) combos actually present —
+        # these are the canonical endpoints causal artifacts attach to (§15).
+        ind_by_id = {i.indicator_id: i for i in session.scalars(select(Indicator)).all()}
+        combos = sorted({(ind_by_id[o.indicator_id].code, o.category_code)
+                         for o in obs if o.indicator_id in ind_by_id and o.category_code})
+        for ind_code, cat_code in combos:
+            vc = _cid("variable", f"{ind_code}:{cat_code}")
+            cat_name = node_by_code[cat_code].name if cat_code in node_by_code else cat_code
+            ind_name = next(i.name for i in ind_by_id.values() if i.code == ind_code)
+            add_concept(Concept(concept_id=vc, kind="variable",
+                                label=f"{cat_name} — {ind_name}",
+                                properties={"indicator": ind_code, "category": cat_code}))
+            add_mapping(ConceptMapping(concept_id=vc, table="observation", column="value_numeric",
+                                       note=f"indicator.code='{ind_code}' AND category_code='{cat_code}'"))
+            add_rel(OntologyRelation(source_id=vc, target_id=_cid("indicator", ind_code),
+                                     relation_type="MEASURED_BY"))
+            if cat_code in node_by_code or True:
+                add_rel(OntologyRelation(source_id=vc, target_id=_cid("category", cat_code),
+                                         relation_type="MEASURED_FOR"))
+
         n_existing = session.query(OntologyArtifactRow).filter_by(dataset_code=dataset_code).count()
         version = f"{dataset_code}-v{n_existing + 1}"
         artifact_id = "ont-" + hashlib.sha256(
