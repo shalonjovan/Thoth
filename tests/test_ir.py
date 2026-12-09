@@ -114,3 +114,26 @@ def test_causal_question_qualified_not_causal_claim(session):
 def test_prediction_abstains(session):
     r = ask(session, "What will CPI inflation be next month?")
     assert r["status"] == "ABSTAIN"
+
+
+def test_rainfall_question_uses_rainfall_dataset_not_cpi(session):
+    r = ask(session, "What was rainfall in India in October 2025?")
+    assert r["status"] == "ANSWERED", r["answer"]
+    assert "CPI" not in r["answer"].split(".")[0] or "Rainfall" in r["answer"]
+    assert r["plan"]["primary_dataset"] == "demo_rainfall_monthly"
+    assert r["plan"]["indicator_code"] == "RAINFALL_MM"
+    assert r["evidence_bundle"]["observations"]
+
+
+def test_rain_question_variant(session):
+    r = ask(session, "How much rain fell in All India in July 2025?")
+    assert r["status"] == "ANSWERED", r["answer"]
+    assert r["plan"]["indicator_code"] == "RAINFALL_MM"
+
+
+def test_food_causal_still_cpi_with_rainfall_factor(session):
+    r = ask(session, "Why did food inflation increase between January 2026 and June 2026, and which factors contributed?",
+            context={"measurement": "YOY_INFLATION"})
+    assert r["status"] == "ANSWERED", r["answer"]
+    assert r["plan"]["primary_dataset"] == "mospi_cpi"
+    assert "rainfall" in r["answer"].lower()  # complementary dataset considered generically

@@ -14,6 +14,7 @@ GRAPH_INTENTS = {"EXPLANATION", "CAUSAL_ANALYSIS"}
 
 class TypedPlan(BaseModel):
     primary_dataset: str | None = None
+    indicator_code: str | None = None
     complementary_dataset: str | None = None
     complementary_indicator: str | None = None
     intent: str
@@ -50,9 +51,46 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
             if not (c["coverage"]["period_start"] <= period <= (c["coverage"].get("period_end") or "")):
                 return False
         return True
+    # --- generic dataset+indicator resolution against loaded indicators ---
+    # Score every loaded indicator by question-term matches (code parts and
+    # indicator names); the best-scoring dataset becomes primary. This is
+    # what makes non-CPI datasets (rainfall, future RBI/IMD/AGMARKNET)
+    # queryable without code changes. CPI hints from the parser still win
+    # when they match a loaded indicator exactly.
+    qtext = (parsed.question or "").lower()
+    qterms = [w.strip("?.:,") for w in qtext.split() if len(w.strip("?.:,")) > 2]
+    def _ind_score(det: dict) -> int:
+        toks = [x.lower() for x in det["code"].replace("_", " ").split()] + \
+               [x.lower().strip("(),") for x in det.get("name", "").split()]
+        s = 0
+        for term in qterms:
+            if term in det["code"].lower():
+                s += 3
+            elif any(tok.startswith(term) or term in tok for tok in toks if len(tok) > 2):
+                s += 1
+        if parsed.indicator_hint and det["code"] == parsed.indicator_hint:
+            s += 10
+        if parsed.indicator and det["code"] == parsed.indicator:
+            s += 10
+        return s
+    best = None  # (score, dataset_entry, indicator_code)
+    for c in catalogue:
+        if not _covers(c, parsed.geography_code, parsed.period_start):
+            continue
+        for det in c.get("indicator_details") or []:
+            sc = _ind_score(det)
+            if best is None or sc > best[0]:
+                best = (sc, c, det["code"])
     prices = [c for c in catalogue if c["domain"] == "prices"]
-    primary = next((c for c in prices if _covers(c, parsed.geography_code, parsed.period_start)), None) \
-        or next(iter(prices), None)
+    if best and best[0] > 0:
+        primary, plan.indicator_code = best[1], best[2]
+    else:
+        primary = next((c for c in prices if _covers(c, parsed.geography_code, parsed.period_start)), None) \
+            or next(iter(prices), None) or (catalogue[0] if catalogue else None)
+        if primary:
+            inds = primary.get("indicators") or []
+            plan.indicator_code = parsed.indicator if parsed.indicator in inds else \
+                next((i for i in inds if "INFLATION" in i), inds[0] if inds else None)
     plan.primary_dataset = primary["dataset_code"] if primary else None
     plan.required_datasets = [plan.primary_dataset] if plan.primary_dataset else []
     if parsed.intent in GRAPH_INTENTS:

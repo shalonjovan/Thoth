@@ -2,11 +2,11 @@
   "treatment": {
     "arm": "treatment",
     "accuracy": 1.0,
-    "pass": 30,
-    "total": 30,
+    "pass": 32,
+    "total": 32,
     "wilson_95": [
-      0.8864866068260312,
-      0.9999999999999999
+      0.8928208017449293,
+      1.0
     ],
     "by_group": {
       "must-pass": {
@@ -40,6 +40,10 @@
       "causal": {
         "pass": 7,
         "total": 7
+      },
+      "complementary": {
+        "pass": 2,
+        "total": 2
       }
     },
     "results": [
@@ -252,17 +256,31 @@
         "status": "ABSTAIN",
         "pass": true,
         "issues": []
+      },
+      {
+        "id": "rainfall_oct2025",
+        "group": "complementary",
+        "status": "ANSWERED",
+        "pass": true,
+        "issues": []
+      },
+      {
+        "id": "rain_jul2025",
+        "group": "complementary",
+        "status": "ANSWERED",
+        "pass": true,
+        "issues": []
       }
     ]
   },
   "baseline": {
     "arm": "baseline",
-    "accuracy": 0.9333333333333333,
-    "pass": 28,
-    "total": 30,
+    "accuracy": 0.9375,
+    "pass": 30,
+    "total": 32,
     "wilson_95": [
-      0.7867654163738308,
-      0.9815229762087295
+      0.7985287685584542,
+      0.982689432968359
     ],
     "by_group": {
       "must-pass": {
@@ -296,6 +314,10 @@
       "causal": {
         "pass": 5,
         "total": 7
+      },
+      "complementary": {
+        "pass": 2,
+        "total": 2
       }
     },
     "results": [
@@ -513,11 +535,25 @@
         "status": "ABSTAIN",
         "pass": true,
         "issues": []
+      },
+      {
+        "id": "rainfall_oct2025",
+        "group": "complementary",
+        "status": "ANSWERED",
+        "pass": true,
+        "issues": []
+      },
+      {
+        "id": "rain_jul2025",
+        "group": "complementary",
+        "status": "ANSWERED",
+        "pass": true,
+        "issues": []
       }
     ]
   },
   "comparison": {
-    "baseline_accuracy": 0.9333333333333333,
+    "baseline_accuracy": 0.9375,
     "treatment_accuracy": 1.0,
     "discordant_baseline_only": 0,
     "discordant_treatment_only": 2,

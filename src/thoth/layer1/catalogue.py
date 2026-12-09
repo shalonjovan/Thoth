@@ -74,10 +74,13 @@ def catalogue(session: Session) -> list[dict]:
             ind_ids = session.scalars(
                 select(Observation.indicator_id).where(
                     Observation.release_id.in_(rel_ids)).distinct()).all()
-            ind_codes = sorted(i.code for i in session.scalars(
-                select(Indicator).where(Indicator.indicator_id.in_(ind_ids))).all())
+            ind_rows = session.scalars(
+                select(Indicator).where(Indicator.indicator_id.in_(ind_ids))).all()
+            ind_codes = sorted(i.code for i in ind_rows)
+            ind_details = [{"code": i.code, "name": i.name, "unit": i.unit_code,
+                            "measurement_type": i.measurement_type} for i in ind_rows]
         else:
-            ind_codes = []
+            ind_codes, ind_details = [], []
         out.append({
             "dataset_code": ds.code, "title": ds.title, "domain": ds.domain,
             "frequency": ds.frequency, "geography_level": ds.geography_level,
@@ -88,6 +91,7 @@ def catalogue(session: Session) -> list[dict]:
             "coverage": {"periods": sorted(periods), "period_start": pmin, "period_end": pmax},
             "geographies": sorted(geos),
             "indicators": ind_codes,
+            "indicator_details": ind_details,
         })
     return out
 
@@ -213,3 +217,32 @@ def provisional_periods(session: Session | None = None, dataset_code: str = "mos
             out.add(r.reference_period_end.strftime("%Y-%m"))
     return out or set(PROVISIONAL_PERIODS)
 
+
+
+def dataset_categories(session: Session, dataset_code: str, indicator_code: str,
+                       geography_code: str) -> list[str]:
+    ind = get_indicator(session, indicator_code)
+    if ind is None:
+        return []
+    rows = session.execute(
+        select(Observation.category_code).distinct()
+        .join(DatasetRelease, Observation.release_id == DatasetRelease.release_id)
+        .join(Dataset, DatasetRelease.dataset_id == Dataset.dataset_id)
+        .where(Dataset.code == dataset_code, Observation.indicator_id == ind.indicator_id,
+               Observation.geography_id == geography_code)).all()
+    return sorted(c for (c,) in rows if c)
+
+
+def dataset_sectors(session: Session, dataset_code: str, indicator_code: str,
+                    geography_code: str) -> list:
+    """Distinct sector dimension values present (may include None/'')."""
+    ind = get_indicator(session, indicator_code)
+    if ind is None:
+        return []
+    rows = session.execute(
+        select(Observation.dimensions)
+        .join(DatasetRelease, Observation.release_id == DatasetRelease.release_id)
+        .join(Dataset, DatasetRelease.dataset_id == Dataset.dataset_id)
+        .where(Dataset.code == dataset_code, Observation.indicator_id == ind.indicator_id,
+               Observation.geography_id == geography_code)).all()
+    return sorted({(d or {}).get("sector") for (d,) in rows}, key=lambda v: str(v))

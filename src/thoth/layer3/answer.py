@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from thoth.canonical.models import DatasetRelease
 from thoth.canonical.store import latest_observations
 from thoth.layer1.catalogue import (
-    catalogue, category_hierarchy, find_observation, period_release_status, series,
+    catalogue, category_hierarchy, dataset_categories, dataset_sectors,
+    find_observation, period_release_status, series,
 )
 from thoth.layer2.graph.integrate import latest_version
 from thoth.layer2.graph.traverse import edges as graph_edges
@@ -60,9 +61,10 @@ def _graph_evidence_for(session, parsed):
 
 
 def _latest_period(session: Session, dataset_code: str, geography_code: str = "ALL_INDIA",
-                   sector: str = "Combined") -> str | None:
-    rows = series(session, dataset_code=dataset_code, indicator_code="CPI_INDEX",
-                  geography_code=geography_code, category_code="GEN", sector=sector)
+                   sector: str = "Combined", indicator_code: str = "CPI_INDEX",
+                   category_code: str = "GEN") -> str | None:
+    rows = series(session, dataset_code=dataset_code, indicator_code=indicator_code,
+                  geography_code=geography_code, category_code=category_code, sector=sector)
     return rows[-1]["period_code"] if rows else None
 
 
@@ -122,10 +124,45 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                           "I will not guess a value.",
                 "evidence_bundle": {**base["evidence_bundle"], "missing_datasets": plan.missing_datasets}}
 
-    ind = parsed.indicator or "CPI_INFLATION_YOY"
-    label = IND_LABEL.get(ind, ind)
-    cat_name = parsed.category_name or "CPI (General)"
+    # --- generic per-dataset resolution (indicator/category/sector) ---
+    # The planner already picked dataset+indicator from the loaded
+    # catalogue; here category/sector are validated against what the
+    # dataset actually contains, so non-CPI datasets (no sectors, TOTAL
+    # category, ...) work without CPI-shaped assumptions.
     geo = parsed.geography_code
+    ds_entry = next((c for c in cat if c["dataset_code"] == DS), {})
+    ds_indicators = set(ds_entry.get("indicators") or [])
+    ind = plan.indicator_code or parsed.indicator or next(
+        (i for i in sorted(ds_indicators) if "INFLATION" in i),
+        sorted(ds_indicators)[0] if ds_indicators else "CPI_INFLATION_YOY")
+    label = IND_LABEL.get(ind, (next((d["name"] for d in ds_entry.get("indicator_details") or []
+                                      if d["code"] == ind), ind)))
+    cats_present = dataset_categories(session, DS, ind, geo)
+    if parsed.category_code and parsed.category_code in cats_present:
+        cat_code = parsed.category_code
+    elif "GEN" in cats_present:
+        cat_code = "GEN"
+    elif cats_present:
+        # single-category datasets (e.g. rainfall TOTAL): prefer the
+        # category named in the question, else the sole/first category
+        cat_code = parsed.category_code if parsed.category_code in cats_present else cats_present[0]
+    else:
+        cat_code = parsed.category_code or "GEN"
+    parsed.category_code = cat_code
+    _nodes = {n["code"]: n for n in category_hierarchy(session)}
+    cat_name = parsed.category_name or (_nodes[cat_code]["name"] if cat_code in _nodes else cat_code)
+    _UNIT_DISPLAY = {"percent": "%", "mm": "mm", "index_points": "index points, base 2024=100"}
+    unit_label = _UNIT_DISPLAY.get(
+        next((d["unit"] for d in ds_entry.get("indicator_details") or [] if d["code"] == ind), ""),
+        next((d["unit"] for d in ds_entry.get("indicator_details") or [] if d["code"] == ind), ""))
+    sectors_present = dataset_sectors(session, DS, ind, geo)
+    if parsed.sector in sectors_present:
+        sec_f = parsed.sector
+    elif sectors_present:
+        sec_f = next((s for s in sectors_present if s), sectors_present[0])
+    else:
+        sec_f = None
+    sector_txt = f"{sec_f} sector" if sec_f else ""
 
     # forecast: no validated forecasting support in this slice
     if plan.intent == "PREDICTION":
@@ -140,8 +177,8 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
         periods = []
         if parsed.period_start:
             # all loaded periods in window (or full coverage)
-            srows = series(session, dataset_code=DS, indicator_code="CPI_INDEX",
-                           geography_code=geo, category_code="GEN", sector=parsed.sector)
+            srows = series(session, dataset_code=DS, indicator_code=ind,
+                           geography_code=geo, category_code=cat_code, sector=sec_f)
             periods = [r["period_code"] for r in srows
                        if not parsed.period_start or parsed.period_start <= r["period_code"] <= (parsed.period_end or "9999-99")]
         prov = [p for p in periods if period_release_status(p, session) == "provisional"]
@@ -208,7 +245,7 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     # 4c) no period specified -> latest loaded month, stated explicitly (never silent)
     period_note = ""
     if not parsed.period_start and plan.intent in ("LOOKUP", "TREND", "COMPARISON", "EXPLANATION", "CAUSAL_ANALYSIS"):
-        latest = _latest_period(session, DS, geo, parsed.sector)
+        latest = _latest_period(session, DS, geo, sec_f, indicator_code=ind, category_code=cat_code)
         if latest:
             parsed.period_code = parsed.period_start = parsed.period_end = latest
             plan.period_start = plan.period_end = latest
@@ -229,13 +266,13 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     if plan.intent == "LOOKUP":
         obs = find_observation(session, dataset_code=DS, indicator_code=ind,
                                geography_code=geo, period_code=parsed.period_code or parsed.period_end or "",
-                               category_code=parsed.category_code or "GEN", sector=parsed.sector)
+                               category_code=parsed.category_code or "GEN", sector=sec_f)
         if obs is None and ind == "CPI_INFLATION_YOY":
             # YoY inflation is absent in the source for early base-series
             # months (no prior-year value) — report the index, say why.
             alt = find_observation(session, dataset_code=DS, indicator_code="CPI_INDEX",
                                    geography_code=geo, period_code=parsed.period_code or "",
-                                   category_code=parsed.category_code or "GEN", sector=parsed.sector)
+                                   category_code=parsed.category_code or "GEN", sector=sec_f)
             if alt is not None and alt.value_numeric is not None:
                 computed = [alt.value_numeric]
                 rel_a = period_release_status(parsed.period_code or "", session)
@@ -261,10 +298,12 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                     "evidence_bundle": {**base["evidence_bundle"], "reason": "observation_not_found"}}
         rel = period_release_status(parsed.period_code, session)
         computed = [obs.value_numeric]
-        answer = (f"{label} for {cat_name}, {geo.replace('_', ' ').title()}, {parsed.sector} sector, "
+        src_name = "MoSPI eSankhyiki CPI" if DS == plan.primary_dataset and ind.startswith("CPI") else f"{DS} dataset"
+        answer = (f"{label} for {cat_name}, {geo.replace('_', ' ').title()}"
+                  f"{', ' + sector_txt if sector_txt else ''}, "
                   f"{parsed.period_code}: {obs.value_numeric:.2f} "
-                  f"({'%' if ind == 'CPI_INFLATION_YOY' else 'index points, base 2024=100'}), "
-                  f"release status: {rel}. Source: MoSPI eSankhyiki CPI.")
+                  f"({unit_label}), "
+                  f"release status: {rel}. Source: {src_name}.")
         bundle_extra = {"observations": [{"observation_id": obs.observation_id,
                                            "period": parsed.period_code, "value": obs.value_numeric,
                                            "release_status": rel}],
@@ -275,7 +314,7 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
             other_code = "CPI_INFLATION_YOY" if ind == "CPI_INDEX" else "CPI_INDEX"
             o2 = find_observation(session, dataset_code=DS, indicator_code=other_code,
                                   geography_code=geo, period_code=parsed.period_code or "",
-                                  category_code=parsed.category_code or "GEN", sector=parsed.sector)
+                                  category_code=parsed.category_code or "GEN", sector=sec_f)
             if o2 is not None and o2.value_numeric is not None:
                 computed.append(o2.value_numeric)
                 answer = (f"CPI index and inflation for {cat_name}, {geo.replace('_', ' ').title()}, "
@@ -315,10 +354,10 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
             g2 = parsed.comparison_geography or "ALL_INDIA"
             o1 = find_observation(session, dataset_code=DS, indicator_code=ind, geography_code=geo,
                                   period_code=parsed.period_code or "", category_code=parsed.category_code or "GEN",
-                                  sector=parsed.sector)
+                                  sector=sec_f)
             o2 = find_observation(session, dataset_code=DS, indicator_code=ind, geography_code=g2,
                                   period_code=parsed.period_code or "", category_code=parsed.category_code or "GEN",
-                                  sector=parsed.sector)
+                                  sector=sec_f)
             if o1 is None or o2 is None:
                 return {**base, "status": "ABSTAIN",
                         "answer": "One side of the comparison is not in the loaded data; I cannot compare.",
@@ -332,12 +371,12 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                             "calculations": [f"{o1.value_numeric:.2f} − {o2.value_numeric:.2f} = {diff:.2f}"]}
 
     elif plan.intent == "TREND":
-        rows = fetch(ind, geo, parsed.category_code or "GEN", parsed.sector)
+        rows = fetch(ind, geo, parsed.category_code or "GEN", sec_f)
         single_month = bool(parsed.period_start and parsed.period_start == parsed.period_end)
-        if not rows and ind == "CPI_INFLATION_YOY":
+        if not rows and ind == "CPI_INFLATION_YOY" and "CPI_INDEX" in ds_indicators:
             # YoY unpublished for early base-series periods: answer with the
             # index trend and say so (absent != zero).
-            irows = fetch("CPI_INDEX", geo, parsed.category_code or "GEN", parsed.sector)
+            irows = fetch("CPI_INDEX", geo, parsed.category_code or "GEN", sec_f)
             if irows:
                 t = stats.trend_summary(irows)
                 computed = [t["start_value"], t["end_value"], t["change"], t["min"]["value"], t["max"]["value"]]
@@ -351,13 +390,21 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                                 "calculations": ["YoY absent in source for window; index trend reported instead"]}
                 rows = irows  # skip the both-measures block below
                 single_month = False
-        if rows and single_month:
+        if rows and single_month and "CPI_INDEX" not in ds_indicators:
+            r0 = rows[0]
+            computed = [r0["value"]]
+            answer = (f"{label} for {cat_name}, {geo}, {r0['period_code']}: {r0['value']:.2f} "
+                      f"({unit_label}), release status: {period_release_status(r0['period_code'], session)}. "
+                      f"Source: {DS} dataset.")
+            bundle_extra = {"observations": _obs_bundle(rows, session),
+                            "calculations": ["direct observation lookup"]}
+        elif rows and single_month:
             # Directional single-month question: state BOTH labelled measures
             # (published YoY inflation + MoM index change) — never silently assume.
             yoy_row = next((r for r in rows if r["period_code"] == parsed.period_start), None)
             all_idx = series(session, dataset_code=DS, indicator_code="CPI_INDEX",
                              geography_code=geo, category_code=parsed.category_code or "GEN",
-                             sector=parsed.sector)
+                             sector=sec_f)
             mom_val = None
             idx_map = {r["period_code"]: r["value"] for r in all_idx}
             prev = None
@@ -402,27 +449,42 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
             bundle_extra = {"observations": _obs_bundle(rows, session), "calculations": ["start/end/min/max over retrieved monthly observations"]}
 
     elif plan.intent in ("EXPLANATION", "CAUSAL_ANALYSIS"):
-        rows = fetch(ind, geo, parsed.category_code or "01", parsed.sector)
+        rows = fetch(ind, geo, parsed.category_code or "01", sec_f)
         if not rows:
             return {**base, "status": "ABSTAIN", "answer": "No loaded series for that selection.",
                     "evidence_bundle": {**base["evidence_bundle"], "reason": "empty_series"}}
         t = stats.trend_summary(rows)
         gev = _graph_evidence_for(session, parsed)
-        # candidate factor movement: rainfall fixture vs food inflation window
+        # candidate factor movement: planner-discovered complementary dataset
+        # (any loaded non-primary monthly dataset — rainfall fixture today,
+        # IMD/RBI/AGMARKNET once verified+loaded) over the same window.
         factor_lines, factor_obs = [], []
-        if parsed.category_code == "01":
-            rain = [r for r in series(session, dataset_code=plan.complementary_dataset or DS,
-                                      indicator_code=plan.complementary_indicator or "RAINFALL_MM",
-                                      geography_code="ALL_INDIA",
-                                      category_code="TOTAL")
-                    if not parsed.period_start or parsed.period_start <= r["period_code"] <= (parsed.period_end or "9999-99")]
-            if rain:
-                rt = stats.trend_summary(rain)
-                factor_obs = _obs_bundle(rain)
+        if plan.complementary_dataset and plan.complementary_indicator:
+            comp_entry = next((c for c in cat if c["dataset_code"] == plan.complementary_dataset), {})
+            comp_geo = geo if geo in (comp_entry.get("geographies") or []) else "ALL_INDIA"
+            comp_cats = dataset_categories(session, plan.complementary_dataset,
+                                           plan.complementary_indicator, comp_geo)
+            comp_cat = comp_cats[0] if comp_cats else None
+            comp_secs = dataset_sectors(session, plan.complementary_dataset,
+                                        plan.complementary_indicator, comp_geo)
+            comp_sec = next((s for s in comp_secs if s), comp_secs[0] if comp_secs else None)
+            comp_rows = [r for r in series(session, dataset_code=plan.complementary_dataset,
+                                           indicator_code=plan.complementary_indicator,
+                                           geography_code=comp_geo, category_code=comp_cat,
+                                           sector=comp_sec)
+                         if not parsed.period_start or parsed.period_start <= r["period_code"] <= (parsed.period_end or "9999-99")]
+            if comp_rows:
+                rt = stats.trend_summary(comp_rows)
+                factor_obs = _obs_bundle(comp_rows, session)
+                official_note = "" if comp_entry.get("official") else " (NOT official data)"
+                comp_label = next((d["name"] for d in comp_entry.get("indicator_details") or []
+                                   if d["code"] == plan.complementary_indicator),
+                                  plan.complementary_indicator)
                 factor_lines.append(
-                    f"Rainfall fixture (NOT official data) over the same window: {rt['start']} = "
-                    f"{rt['start_value']:.2f} mm to {rt['end']} = {rt['end_value']:.2f} mm.")
-                computed += [rt["start_value"], rt["end_value"]]
+                    f"{comp_label} [{plan.complementary_dataset}]{official_note} over the same window: "
+                    f"{rt['start']} = {rt['start_value']:.2f} to {rt['end']} = {rt['end_value']:.2f} "
+                    f"(change {rt['change']:+.2f}).")
+                computed += [rt["start_value"], rt["end_value"], rt["change"]]
         computed += [t["start_value"], t["end_value"], t["change"]]
         # catalogue-wide causal-edge listing (counts / strongest / scope questions)
         all_causal = [e for e in graph_edges(session)
@@ -486,7 +548,7 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                         "all_causal_edges": all_causal, "factor_observations": factor_obs}
 
     else:  # LOOKUP-like fallback
-        rows = fetch(ind, geo, parsed.category_code or "GEN", parsed.sector)
+        rows = fetch(ind, geo, parsed.category_code or "GEN", sec_f)
         if not rows:
             return {**base, "status": "ABSTAIN", "answer": "No loaded observation matches.",
                     "evidence_bundle": {**base["evidence_bundle"], "reason": "empty_series"}}

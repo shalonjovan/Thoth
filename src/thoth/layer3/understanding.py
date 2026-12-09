@@ -40,7 +40,8 @@ INTENTS = [
 class ParsedQuery(BaseModel):
     question: str
     intent: str = "LOOKUP"
-    indicator: str | None = None       # CPI_INDEX | CPI_INFLATION_YOY
+    indicator: str | None = None       # CPI_INDEX | CPI_INFLATION_YOY (CPI hints)
+    indicator_hint: str | None = None  # generic hint, planner validates vs catalogue
     measurement: str | None = None     # INDEX | YOY_INFLATION | MOM_CHANGE
     geography_code: str = "ALL_INDIA"
     geography_name: str = "All India"
@@ -159,6 +160,12 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
                               "if you can, a period — otherwise I will use the latest loaded month")
     # (Missing period alone is NOT an ambiguity: the answer layer defaults to
     # the latest loaded month and says so explicitly.)
+
+    # generic indicator hints (planner validates against loaded catalogue)
+    if "rain" in t:
+        pq.indicator_hint = "RAINFALL_MM"
+    if "temperature" in t:
+        pq.indicator_hint = pq.indicator_hint or "TEMPERATURE"
 
     # context overrides (follow-up resolution)
     if ctx.get("measurement"):

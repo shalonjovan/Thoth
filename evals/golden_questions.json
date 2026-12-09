@@ -339,6 +339,34 @@
       "expected_contains": [
         "MAHARASHTRA"
       ]
+    },
+    {
+      "id": "rainfall_oct2025",
+      "group": "complementary",
+      "question": "What was rainfall in India in October 2025?",
+      "expected_status": [
+        "ANSWERED"
+      ],
+      "expected_values": [
+        53.5
+      ],
+      "expected_contains": [
+        "Rainfall"
+      ]
+    },
+    {
+      "id": "rain_jul2025",
+      "group": "complementary",
+      "question": "How much rain fell in All India in July 2025?",
+      "expected_status": [
+        "ANSWERED"
+      ],
+      "expected_values": [
+        340.9
+      ],
+      "expected_contains": [
+        "Rainfall"
+      ]
     }
   ]
 }

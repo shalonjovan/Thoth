@@ -47,11 +47,11 @@ the point of the exercise.
 
 ## Evaluation
 
-- Golden set: `evals/golden_questions.json` (30 cases: must-pass benchmarks,
-  factual, trend, hierarchy, quality, refusal, ambiguity, causal) —
+- Golden set: `evals/golden_questions.json` (32 cases: must-pass benchmarks,
+  factual, trend, hierarchy, quality, refusal, ambiguity, causal, complementary) —
   adapted from `ontology/ingest/evaluate_sample_questions.py` + the causal
   A/B set. Results: `evals/latest_results.json`.
-- Latest run: treatment (with graph) 30/30, baseline (no graph) 28/30;
+- Latest run: treatment (with graph) 32/32, baseline (no graph) 30/32;
   paired exact McNemar p=0.5000 on 2 discordant pairs — **not**
   statistically significant, exactly the interpretation discipline the
   handbook demands (§35.2). This measures this slice, not the full
@@ -68,9 +68,14 @@ unsupported causal wording or invented numbers → claim validator flags.
 
 ## Known limits
 
-- Fixture covers All-India divisions + GEN (Jan 2025–Oct 2026) and
-  TN GEN (Sep–Oct 2026) only; item-level and other states require the
-  live connector slices.
+- The broad local DB covers all 37 geographies at full item hierarchy
+  (Combined) plus All-India Rural/Urban via `scripts/fetch_mospi_broad.py`
+  + `scripts/ingest_broad.py`; the committed test fixture is the smaller
+  All-India divisions subset.
+- IR dataset/indicator resolution is catalogue-driven (any loaded dataset
+  is queryable by name), but CPI-specific semantics (YoY/MoM dual-measure,
+  sector comparison, release calendar) apply only when the resolved
+  dataset actually carries those indicators/dimensions.
 - Rainfall is a labelled synthetic fixture, never official data.
 - Auto Ontology is an inspected adapter boundary, not vendored; the
   deterministic ontology builder is the running default.
