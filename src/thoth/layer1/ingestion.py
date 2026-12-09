@@ -1,0 +1,207 @@
+"""Ingestion service (§10 workflow): snapshot -> parse -> normalise ->
+validate -> stage -> approve/publish or quarantine. Idempotent: the same
+payload hash for a dataset is a NO_NEW_RELEASE no-op, never a duplicate."""
+from __future__ import annotations
+
+import hashlib
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from thoth.canonical.models import (
+    ClassificationNode, DataSource, Dataset, DatasetRelease, Geography,
+    Indicator, IngestionRun, Observation, PublicationState, RawSnapshot,
+    ReleaseStatus, TimePeriod, Unit,
+)
+from thoth.layer1.validation import validate_records
+from thoth.registry.spec import SourceSpec
+
+MEASURE_META = {
+    "CPI_INDEX": ("CPI Index", "index_points", 2024, "index"),
+    "CPI_INFLATION_YOY": ("CPI Inflation (YoY)", "percent", 2024, "rate"),
+    "RAINFALL_MM": ("Rainfall (monthly total)", "mm", None, "rainfall_mm"),
+}
+UNITS = {
+    "index_points": ("Index points", "index_points", "idx"),
+    "percent": ("Percent", "percent", "%"),
+    "mm": ("Millimetres", "length", "mm"),
+}
+PROVISIONAL_PERIODS = {"2026-10"}  # assignment: Oct-2026 provisional at 3 Dec 2026; Sep-2026 final
+
+
+def _period(period_code: str) -> TimePeriod:
+    y, m = int(period_code[:4]), int(period_code[5:7])
+    start = date(y, m, 1)
+    end = date(y + (m == 12), 1 if m == 12 else m + 1, 1)
+    from datetime import timedelta
+    return TimePeriod(code=period_code, start_date=start, end_date=end - timedelta(days=1),
+                      frequency="monthly", label=period_code)
+
+
+def _slug(s: str) -> str:
+    return "".join(c if c.isalnum() else "_" for c in s.upper()).strip("_")
+
+
+class IngestionService:
+    def __init__(self, session: Session, raw_dir: str | Path = "data/raw"):
+        self.session = session
+        self.raw_dir = Path(raw_dir)
+
+    # -- registry helpers ------------------------------------------------
+    def register_spec(self, spec: SourceSpec) -> Dataset:
+        s = self.session
+        src = s.scalar(select(DataSource).where(DataSource.code == spec.source_code))
+        if src is None:
+            src = DataSource(code=spec.source_code, organisation=spec.organisation,
+                             name=spec.source_name, url=spec.url or None,
+                             access_method=spec.access_method, licence=spec.licence or None,
+                             auth_ref_env=spec.auth_ref_env, trust_status=spec.trust_status)
+            s.add(src); s.flush()
+        ds = s.scalar(select(Dataset).where(Dataset.code == spec.dataset_code))
+        if ds is None:
+            ds = Dataset(code=spec.dataset_code, source_id=src.source_id, title=spec.dataset_title,
+                         description=spec.description, domain=spec.domain, frequency=spec.frequency,
+                         geography_level=spec.geography_level,
+                         update_schedule=spec.update_schedule or None,
+                         access_method=spec.access_method, spec_version=spec.spec_version,
+                         official=spec.official)
+            s.add(ds); s.flush()
+        for code, (label, dim, sym) in UNITS.items():
+            if not s.scalar(select(Unit).where(Unit.code == code)):
+                s.add(Unit(code=code, label=label, dimension=dim, symbol=sym))
+        s.flush()
+        return ds
+
+    def _indicator(self, code: str) -> Indicator:
+        s = self.session
+        ind = s.scalar(select(Indicator).where(Indicator.code == code))
+        if ind is None:
+            name, unit, base, mtype = MEASURE_META.get(code, (code, "index_points", None, "index"))
+            ind = Indicator(code=code, name=name, unit_code=unit, base_year=base,
+                            measurement_type=mtype, source_codes={})
+            s.add(ind); s.flush()
+        return ind
+
+    def _geography(self, code: str, name: str, level: str) -> Geography:
+        s = self.session
+        g = s.scalar(select(Geography).where(Geography.code == code))
+        if g is None:
+            g = Geography(code=code, name=name, level=level,
+                          parent_code=None if level == "country" else "ALL_INDIA")
+            s.add(g); s.flush()
+        return g
+
+    def _period_row(self, code: str) -> TimePeriod:
+        s = self.session
+        p = s.scalar(select(TimePeriod).where(TimePeriod.code == code))
+        if p is None:
+            p = _period(code); s.add(p); s.flush()
+        return p
+
+    def _class_node(self, rec) -> None:
+        s = self.session
+        code = rec["category_code"]
+        if s.scalar(select(ClassificationNode).where(
+                ClassificationNode.system == "cpi_item",
+                ClassificationNode.code == code)):
+            return
+        parent = None
+        if code != "GEN" and rec.get("category_level") != "division":
+            parent = "GEN"
+        s.add(ClassificationNode(system="cpi_item", system_version="2024",
+                                 code=code, name=rec.get("category_name") or code,
+                                 level=rec.get("category_level") or "division",
+                                 parent_code=parent))
+        s.flush()
+
+    # -- main workflow -----------------------------------------------------
+    def run(self, spec: SourceSpec, connector, params: dict | None = None,
+            operator: str = "system", publish: bool = True) -> IngestionRun:
+        s = self.session
+        ds = self.register_spec(spec)
+        run = IngestionRun(dataset_code=spec.dataset_code, connector_version=connector.version,
+                           params=params or {}, status="RUNNING", operator=operator)
+        s.add(run); s.flush()
+
+        result = connector.fetch(spec, params)
+        run.errors.extend(result.errors)
+        if result.status.value != "SUCCESS":
+            run.status = result.status.value
+            run.ended_at = datetime.now(timezone.utc)
+            s.commit()
+            return run
+
+        payload_hash = hashlib.sha256(result.raw_payload).hexdigest()
+        run.payload_hash = payload_hash
+        # Idempotency: identical payload already ingested for this dataset
+        existing = s.scalar(select(RawSnapshot).where(RawSnapshot.content_hash == payload_hash))
+        already = s.scalar(select(DatasetRelease).where(
+            DatasetRelease.dataset_id == ds.dataset_id,
+            DatasetRelease.source_release_id == f"sha256:{payload_hash[:16]}"))
+        if existing is not None and already is not None:
+            run.status = "NO_NEW_RELEASE"
+            run.fetched = len(result.records)
+            run.ended_at = datetime.now(timezone.utc)
+            s.commit()
+            return run
+
+        # Immutable raw snapshot (§8.7 raw zone)
+        self.raw_dir.mkdir(parents=True, exist_ok=True)
+        loc = self.raw_dir / f"{spec.dataset_code}-{payload_hash[:12]}.json"
+        if not loc.exists():
+            loc.write_bytes(result.raw_payload)
+        snap = existing or RawSnapshot(content_hash=payload_hash, location=str(loc),
+                                       format="json", source_url=result.source_url or None)
+        if existing is None:
+            s.add(snap); s.flush()
+
+        report = validate_records(result.records, spec)
+        run.fetched = len(result.records)
+        run.accepted = report.accepted
+        run.rejected = report.rejected
+        run.errors.extend(report.errors[:50])
+        if not report.passed:
+            run.status = "QUALITY_FAILURE"
+            run.ended_at = datetime.now(timezone.utc)
+            s.commit()
+            return run
+
+        periods = sorted({r["period_code"] for r in result.records})
+        rel_status = (ReleaseStatus.provisional if params and params.get("release_status") == "provisional"
+                      else ReleaseStatus.provisional if periods and periods[-1] in PROVISIONAL_PERIODS
+                      else ReleaseStatus.final)
+        release = DatasetRelease(
+            dataset_id=ds.dataset_id,
+            source_release_id=f"sha256:{payload_hash[:16]}",
+            publication_date=date.today(),
+            reference_period_start=_period(periods[0]).start_date if periods else None,
+            reference_period_end=_period(periods[-1]).end_date + __import__("datetime").timedelta(days=0) if periods else None,
+            release_status=rel_status,
+            raw_snapshot_id=snap.snapshot_id,
+            ingestion_run_id=run.run_id,
+            state=PublicationState.published if publish else PublicationState.staged)
+        s.add(release); s.flush()
+
+        for rec in result.records:
+            self._geography(rec["geography_code"], rec.get("geography_name") or rec["geography_code"],
+                            rec.get("geography_level") or "state")
+            per = self._period_row(rec["period_code"])
+            if spec.dataset_code == "mospi_cpi":
+                self._class_node(rec)
+            for mcode, value in (rec.get("measures") or {}).items():
+                ind = self._indicator(mcode)
+                if value is None:
+                    continue  # absent stays absent — never written as zero
+                s.add(Observation(
+                    release_id=release.release_id, indicator_id=ind.indicator_id,
+                    geography_id=rec["geography_code"], period_id=per.period_id,
+                    category_code=rec.get("category_code"), value_numeric=value,
+                    unit_code=ind.unit_code, dimensions=rec.get("dimensions") or {},
+                    quality_flags=rec.get("quality_flags") or [],
+                    source_record_id=rec.get("source_record_id")))
+        run.status = "SUCCESS"
+        run.ended_at = datetime.now(timezone.utc)
+        s.commit()
+        return run
