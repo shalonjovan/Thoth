@@ -882,10 +882,10 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     rewrites — every number still comes from the deterministic core."""
     if agent_enabled(context):
         try:
-            from thoth.layer3.agent import AgentOrchestrator
+            from thoth.layer3.agent import make_orchestrator
             from thoth.layer3.agent_client import OpenRouterClient
             client = (context or {}).get("_agent_client") or OpenRouterClient()
-            return AgentOrchestrator(client).ask(session, question, context)
+            return make_orchestrator(client, context).ask(session, question, context)
         except Exception:
             return _deterministic_ask(session, question, context)
     return _deterministic_ask(session, question, context)

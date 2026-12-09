@@ -1,5 +1,11 @@
 """Agent orchestration for Layer 3 (understand -> tools -> answer -> evaluate).
 
+Two engines implement the same contract:
+  - CustomAgentOrchestrator (this module, explicit step sequence)
+  - LangGraphAgentOrchestrator (layer3/graph_agent.py, StateGraph)
+make_orchestrator() selects LangGraph when importable unless
+THOTH_AGENT_ENGINE=custom.
+
 Architecture (handbook §20/§29 model boundary preserved):
   UnderstandAgent   LLM parses the question into a typed ParsedQuery
                     (Pydantic-validated + sanity-checked against the
@@ -12,9 +18,6 @@ Architecture (handbook §20/§29 model boundary preserved):
   EvaluatorAgent    follow-up turn (reasoning_details preserved) judges
                     the rewrite; any failure reverts to the draft.
 
-No LangChain/LangGraph/LangSmith: this is a small explicit orchestrator
-with typed steps, tool calls, memory (reasoning_details) and a trace —
-the same control LangGraph would provide, without the dependency.
 Every step degrades to the deterministic draft on failure.
 """
 from __future__ import annotations
@@ -192,7 +195,7 @@ def _bundle_numbers(bundle: dict) -> list[float]:
     return nums
 
 
-class AgentOrchestrator:
+class CustomAgentOrchestrator:
     """Explicit multi-agent loop: understand -> deterministic tools ->
     answer -> evaluate. Every LLM step falls back to deterministic output."""
 
@@ -259,3 +262,21 @@ class AgentOrchestrator:
                               "detail": "draft kept (rewrite failed claim validation)"})
         result.setdefault("evidence_bundle", {})["agent_trace"] = trace
         return result
+
+
+AgentOrchestrator = CustomAgentOrchestrator
+
+
+def make_orchestrator(client=None, context: dict | None = None):
+    """Engine selection: THOTH_AGENT_ENGINE env or context agent_engine
+    ('langgraph' default when importable, else 'custom' fallback)."""
+    import os
+    engine = ((context or {}).get("agent_engine")
+              or os.environ.get("THOTH_AGENT_ENGINE", "langgraph")).lower()
+    if engine == "langgraph":
+        try:
+            from thoth.layer3.graph_agent import LangGraphAgentOrchestrator
+            return LangGraphAgentOrchestrator(client=client)
+        except Exception:
+            pass  # langgraph unavailable -> custom engine (same contract)
+    return CustomAgentOrchestrator(client=client)
