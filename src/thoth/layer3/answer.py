@@ -780,14 +780,34 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                 "status": _res2.get("status"), "run_id": _res2.get("run_id"),
                 "candidates": len(_res2.get("candidates") or []),
                 "extractor_error": _res2.get("extractor_error")}
+            # strip now-contradictory gap sentences from the official answer
+            answer = _re2.sub(r" An actual ₹/kg price needs a complementary price dataset.*?not loaded yet\.", "", answer)
+            answer = _re2.sub(r" Note: CPI does not publish an absolute .*?not loaded yet\)\.", "", answer, flags=_re2.S)
             if _res2.get("estimate"):
                 _est2 = _res2["estimate"]
-                answer = _external_paragraph(_res2, parsed, _topic2) + "\n" + answer
+                _para = _external_paragraph(_res2, parsed, _topic2)
+                _obs_all = bundle_extra.get("observations") or []
+                _match = next((o for o in _obs_all if o.get("period") == (parsed.period_code or parsed.period_start)), None) \
+                    or (_obs_all[0] if _obs_all else None)
+                _multi = bool(parsed.period_start and parsed.period_end
+                              and parsed.period_start != parsed.period_end)
+                if _match is not None and not _multi:
+                    _ctx_line = (f"Official context: CPI {cat_name} index for {_match.get('period')} is "
+                                 f"{float(_match['value']):.2f} (base 2024=100) — it tracks price changes "
+                                 f"over time, not rupee amounts. Source: MoSPI eSankhyiki CPI.")
+                    answer = _para + "\n" + _ctx_line
+                else:
+                    answer = _para + "\n" + answer
                 bundle_extra["external_estimate"] = {**_est2, "run_id": _res2["run_id"],
                                                      "dataset_code": _res2["dataset_code"],
                                                      "candidates": _res2.get("candidates") or []}
                 computed.extend([_est2["value"], _est2["credibility"], 1.0])
+                if _match is not None:
+                    computed.append(float(_match["value"]))
             elif _res2.get("status") not in (None,):
+                _cls = _res2.get("clusters") or []
+                if _cls:
+                    computed.extend([_cls[0].get("estimate", 0), _cls[0].get("score", 0)])
                 answer += "\n" + _external_attempt_sentence(_res2, _topic2)
     if getattr(parsed, "wants_absolute_price", False) and plan.intent == "TREND" and not price_like_unit:
         answer += (f" Note: CPI does not publish an absolute {cat_name} price in rupees — the "

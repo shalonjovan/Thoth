@@ -221,3 +221,28 @@ def test_failed_acquisition_is_transparent_in_answer(session):
     assert "did not corroborate" in r["answer"]
     assert r["evidence_bundle"]["external_attempt"]["candidates"] >= 2
     assert "112.78" in r["answer"]  # official index still reported
+
+
+def test_price_answer_is_single_coherent_composition(session):
+    food_pages = {
+        "https://a.example.com/food": "<html><body><p>The average food price in India in October 2026 was ₹42 per kg.</p></body></html>",
+        "https://b.example.net/food": "<html><body><p>Average food price in India (October 2026): Rs 43 per kg.</p></body></html>",
+        "https://c.example.org/food": "<html><body><p>Food prices in India averaged ₹41/kg in October 2026.</p></body></html>",
+    }
+    food_search = ('<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example.com%2Ffood">a</a>'
+                   '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fb.example.net%2Ffood">b</a>'
+                   '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fc.example.org%2Ffood">c</a>')
+
+    def food_get(url, timeout=20.0):
+        return (food_search if "duckduckgo" in url else food_pages[url]).encode()
+
+    ctx = {"_external_http_get": food_get, "_external_extractor": "regex"}
+    r = ask(session, "What was the average price of Food and beverages in India in October 2026?", ctx)
+    assert r["status"] == "ANSWERED", r["answer"]
+    assert "External corroborated estimate" in r["answer"]
+    # no contradictory leftovers from the official-gap template
+    assert "does not publish an absolute" not in r["answer"]
+    assert "not loaded yet" not in r["answer"]
+    assert "cannot be quoted" not in r["answer"]
+    assert "Official context:" in r["answer"]
+    assert r["evidence_bundle"]["external_estimate"]["official"] is False
