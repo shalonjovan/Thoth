@@ -84,6 +84,19 @@ def test_strong_identification_only_path_to_causes():
         assert a.evidence_assessment.causal_effect.estimate is not None
 
 
+def test_contemporaneous_association_emitted_once_not_both_directions():
+    rng = np.random.default_rng(3)
+    x = np.cumprod(1 + rng.normal(0.008, 0.02, 24)) * 100
+    y = x * (1 + rng.normal(0, 0.004, 24))  # contemporaneous only, no lag
+    smap = {"alpha": AlignedSeries("alpha", PERIODS, x.tolist(), _desc()),
+            "beta": AlignedSeries("beta", PERIODS, y.tolist(), _desc())}
+    res = discover(smap)
+    corr = [a for a in res["artifacts"] if a.relation_type == "CORRELATED_WITH"]
+    assert len(corr) == 1  # symmetric association emitted once (canonical direction)
+    pair = {(corr[0].source, corr[0].target)}
+    assert pair == {("cpt:variable:alpha", "cpt:variable:beta")}
+
+
 def test_frequency_mismatch_refused():
     x, y, z = _lagged_series()
     smap = {"monthly_var": AlignedSeries("monthly_var", PERIODS, x.tolist(), _desc()),

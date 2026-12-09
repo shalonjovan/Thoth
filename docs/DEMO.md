@@ -33,10 +33,14 @@ to enable optional phrasing of validated answers only.
 
 ## What the causal layer actually found (honest result)
 
-On the loaded 22-month CPI fixture, the demo causal run
-(food index, headline index, rainfall fixture) produced 2 supported
-`CORRELATED_WITH / ASSOCIATION_SUPPORTED` edges and **no** Granger
-precedence — consistent with the handbook's A/B lessons (weak
+On the broad 22-month CPI data, the demo causal run screens GEN + all
+12 divisions (CPI index log-changes, All India) plus one mechanism-based
+test (rainfall fixture -> food index): 182 ordered Granger pairs and 91
+contemporaneous correlations under BH-FDR (q<0.10) produced 25 supported
+edges — 24 `CORRELATED_WITH / ASSOCIATION_SUPPORTED` and 1 `PREDICTS`
+(Restaurants -> Transport, Granger q=0.068) — with 134 pairs rejected.
+No edge reaches `INFLUENCES` (robustness/expert bar) or `CAUSES`
+(identification bar), consistent with the handbook's A/B lessons (weak
 stationarity evidence, unstable predictive edges). The system therefore
 has nothing causal to claim, and says so. That refusal-to-overclaim is
 the point of the exercise.

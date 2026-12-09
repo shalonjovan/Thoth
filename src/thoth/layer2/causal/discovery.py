@@ -245,6 +245,12 @@ def discover(series_map: dict[str, AlignedSeries], *,
                 constraints={"causal_claim_allowed": False, "reason": "no supported evidence"}, **base))
             continue
 
+        # Contemporaneous association is symmetric: emit CORRELATED_WITH once
+        # per unordered pair (canonical a<b), never in both directions.
+        # Directional results (PREDICTS/INFLUENCES/CAUSES) are kept per direction.
+        if rtype == "CORRELATED_WITH" and a > b:
+            continue
+
         artifacts.append(RelationshipArtifact(
             artifact_id=f"{run_id}:{a}->{b}", relation_type=rtype, evidence_status=status,
             evidence_assessment=ev,

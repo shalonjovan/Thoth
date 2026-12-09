@@ -34,16 +34,27 @@ def build_demo_graph(session: Session) -> dict:
 
     # Index levels (22 months): YoY inflation is null for 2025 in the source
     # on this base series, so log-changed index levels are the causal inputs.
-    p_food, food = _series(session, "mospi_cpi", "CPI_INDEX", "01")
-    p_head, head = _series(session, "mospi_cpi", "CPI_INDEX", "GEN")
+    # Screening population = GEN + all 12 CPI divisions (same population style
+    # as the ontology A/B Granger screen), FDR-controlled inside discover();
+    # plus ONE mechanism-based complementary test: rainfall -> food index.
+    # Thresholds are unchanged — a bigger graph comes from more tested pairs
+    # passing the same evidence bar, not from a lower bar.
+    from thoth.layer1.catalogue import category_hierarchy
+    divisions = sorted(n["code"] for n in category_hierarchy(session)
+                       if n["level"] == "division")
+    smap = {}
+    for code in ["GEN"] + divisions:
+        periods, values = _series(session, "mospi_cpi", "CPI_INDEX", code)
+        if len(values) >= 12:
+            smap[f"CPI_INDEX:{code}"] = AlignedSeries(
+                f"CPI_INDEX:{code}", periods, values, _desc("index_points", "index"))
     p_rain, rain = _series(session, "demo_rainfall_monthly", "RAINFALL_MM", "TOTAL")
-    smap = {
-        "CPI_INDEX:01": AlignedSeries("CPI_INDEX:01", p_food, food, _desc("index_points", "index")),
-        "CPI_INDEX:GEN": AlignedSeries("CPI_INDEX:GEN", p_head, head, _desc("index_points", "index")),
-        "RAINFALL_MM:TOTAL": AlignedSeries("RAINFALL_MM:TOTAL", p_rain, rain, _desc("mm", "rainfall_mm")),
-    }
-    expert = {("CPI_INDEX:01", "CPI_INDEX:GEN"): "plausible",
-              ("RAINFALL_MM:TOTAL", "CPI_INDEX:01"): "plausible"}
+    if rain:
+        smap["RAINFALL_MM:TOTAL"] = AlignedSeries(
+            "RAINFALL_MM:TOTAL", p_rain, rain, _desc("mm", "rainfall_mm"))
+    expert = {(f"CPI_INDEX:{d}", "CPI_INDEX:GEN"): "plausible" for d in divisions}
+    if "RAINFALL_MM:TOTAL" in smap and "CPI_INDEX:01" in smap:
+        expert[("RAINFALL_MM:TOTAL", "CPI_INDEX:01")] = "plausible"
     # run_and_persist re-runs discovery; use its result for integration
     result = run_and_persist(session, smap, expert_constraints=expert)
     parent = latest_version(session)
