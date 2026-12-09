@@ -25,14 +25,15 @@ CATEGORIES = [("food and beverages", "01"), ("food", "01"), ("paan", "02"), ("to
               ("general", "GEN"), ("headline", "GEN")]
 
 INTENTS = [
+    ("HIERARCHY", ["directly above", "sits above", "belong under", "hierarchy", "parent categor", "how many divisions", "how many categories", "which category", "items under", "subcategories"]),
     ("METHODOLOGY", ["how is", "how do you calculate", "calculated", "methodology", "formula", "base year", "what does"]),
-    ("DATA_QUALITY", ["provisional", "final or", "release status", "next release", "imputation", "quality"]),
+    ("DATA_QUALITY", ["provisional", "final or", "release status", "next release", "release due", "cpi release", "imputation", "quality"]),
     ("AVAILABILITY", ["available", "coverage", "which months", "do you have", "dataset exists"]),
     ("PREDICTION", ["will ", "forecast", "predict", "next month's inflation", "expected to"]),
     ("CAUSAL_ANALYSIS", ["why did", "why has", "what caused", "caused by", "led to", "contributed", "factors", "driver", "reason for"]),
     ("EXPLANATION", ["explain", "what happened", "contributed the most"]),
     ("COMPARISON", ["compare", "versus", " vs ", "difference between", "higher than"]),
-    ("TREND", ["trend", "over time", "monthly", "highest", "lowest", "show the", "from ", "between", "increase", "decrease", "rise", "fall"]),
+    ("TREND", ["trend", "over time", "monthly", "highest", "lowest", "show the", "from ", "between", "increase", "decrease", "rise", "fall", "associated", "supported predictive", "supported contemporaneous", "temporal precedence"])
 ]
 
 
@@ -78,6 +79,8 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
             break
     # causal-ish phrasing layered on trend
     if any(k in t for k in ("why", "caused", "contributed", "factors")) and pq.intent in ("TREND", "LOOKUP"):
+        pq.intent = "CAUSAL_ANALYSIS"
+    if any(k in t for k in ("association", "predictive relationship", "temporal precedence", "granger", "evidence status", "evidence label", "temporal scope", "supported relationships", "would be affected", "with what lag")):
         pq.intent = "CAUSAL_ANALYSIS"
 
     # geography

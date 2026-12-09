@@ -61,7 +61,7 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
 
     # availability / gap detection against the catalogue (latest view)
     cpi = next((c for c in catalogue if c["dataset_code"] == "mospi_cpi"), None)
-    if cpi and parsed.intent not in ("METHODOLOGY",):
+    if cpi and parsed.intent not in ("METHODOLOGY", "DATA_QUALITY", "AVAILABILITY"):
         geos = set(cpi.get("geographies") or [])
         for g in [parsed.geography_code] + ([parsed.comparison_geography] if parsed.comparison_geography else []):
             if g and g not in geos:

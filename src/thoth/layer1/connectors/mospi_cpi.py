@@ -27,6 +27,12 @@ MONTHS = {m: i + 1 for i, m in enumerate(
 GEO_CODES = {"All India": "ALL_INDIA", "Tamil Nadu": "TAMIL_NADU", "Maharashtra": "MAHARASHTRA"}
 
 
+class _PartialLoad(Exception):
+    def __init__(self, rows, cause):
+        super().__init__(cause)
+        self.rows = rows
+
+
 def _to_float(v):
     try:
         return float(v) if v not in (None, "") else None
@@ -104,7 +110,12 @@ class MospiCpiConnector(Connector):
                       "state_code": str(state_code), "sector_code": str(sector_code),
                       "limit": "100", "page": str(page)}
             url = spec.endpoint + "?" + urllib.parse.urlencode(params)
-            d = self._fetch_page(url, retries=spec.retries)
+            try:
+                d = self._fetch_page(url, retries=spec.retries)
+            except Exception as e:
+                if rows:  # some pages succeeded: partial load, not a clean retryable failure
+                    raise _PartialLoad(rows, str(e)) from e
+                raise
             if not isinstance(d, dict) or "data" not in d:
                 raise ValueError(f"unexpected API envelope: {str(d)[:200]}")
             rows.extend(d["data"])
@@ -134,6 +145,12 @@ class MospiCpiConnector(Connector):
                     if wanted is None or key in [tuple(w) for w in wanted]:
                         raw_rows.extend(sl["rows"])
                 source_url = f"fixture:{self.fixture_path}"
+        except _PartialLoad as e:
+            records = [r for r in (normalise_row(x) for x in e.rows) if r]
+            return FetchResult(FetchStatus.PARTIAL_LOAD, records=records,
+                               raw_payload=json.dumps(e.rows).encode(),
+                               source_url=spec.endpoint, errors=[f"partial pages: {e}"],
+                               complete=False)
         except PermissionError as e:
             return FetchResult(FetchStatus.ACCESS_DENIED, errors=[str(e)])
         except FileNotFoundError as e:

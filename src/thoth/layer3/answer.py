@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from thoth.canonical.models import DatasetRelease
 from thoth.canonical.store import latest_observations
 from thoth.layer1.catalogue import (
-    catalogue, find_observation, period_release_status, series,
+    catalogue, category_hierarchy, find_observation, period_release_status, series,
 )
 from thoth.layer2.graph.integrate import latest_version
 from thoth.layer2.graph.traverse import edges as graph_edges
@@ -119,6 +119,11 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                 f"{prov or 'none'}; final months = {fin[:3]}{'...' if len(fin) > 3 else ''} "
                 f"({len(fin)} total). October 2026 was provisional at the assignment date "
                 "(3 Dec 2026) with the next release due 14 Dec 2026.")
+        if "imput" in question.lower():
+            all_obs = latest_observations(session, dataset_code="mospi_cpi")
+            n_imp = sum(1 for o in all_obs if "imputed" in (o.quality_flags or []))
+            text += (f" Imputation: {n_imp} of {len(all_obs)} loaded (division-level) observations "
+                     "carry an imputation flag in the loaded data.")
         vals = validate_claims(text, [], [])
         return {**base, "status": "ANSWERED", "answer": text,
                 "evidence_bundle": {**base["evidence_bundle"],
@@ -133,6 +138,36 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
         return {**base, "status": "ANSWERED", "answer": text,
                 "evidence_bundle": {**base["evidence_bundle"], "catalogue": cat,
                                     "claim_validation": validate_claims(text, [], [])}}
+
+    # 4b) hierarchy questions over the classification/ontology graph
+    if plan.intent == "HIERARCHY":
+        nodes_h = category_hierarchy(session)
+        by_code = {n["code"]: n for n in nodes_h}
+        code = parsed.category_code
+        lines = []
+        if code and code in by_code:
+            node = by_code[code]
+            parent = node["parent_code"] or ("GEN" if node["level"] == "division" else None)
+            if "above" in question.lower() or "parent" in question.lower():
+                lines.append(f"{node['name']} ({code}, level={node['level']}) sits directly under "
+                             f"{by_code[parent]['name'] if parent in by_code else parent} ({parent}).")
+            children = [n for n in nodes_h if n["parent_code"] == code]
+            if not children and code == "GEN":
+                children = [n for n in nodes_h if n["level"] == "division"]
+            if children:
+                lines.append(f"Direct children ({len(children)}): " +
+                             ", ".join(f"{c['name']} ({c['code']})" for c in children) + ".")
+            if "how many" in question.lower():
+                lines.append(f"Count: {len(children)} direct children at the loaded (division) level; "
+                             f"{len(nodes_h)} classification nodes loaded in total.")
+        if not lines:
+            divs = [n for n in nodes_h if n["level"] == "division"]
+            lines.append(f"Loaded CPI hierarchy: {len(divs)} divisions under CPI (General): " +
+                         ", ".join(f"{d['name']} ({d['code']})" for d in divs) + ".")
+        text_h = " ".join(lines) + " Source: MoSPI CPI classification (loaded division level; item level not loaded in this fixture)."
+        return {**base, "status": "ANSWERED", "answer": text_h,
+                "evidence_bundle": {**base["evidence_bundle"], "hierarchy": nodes_h,
+                                    "claim_validation": validate_claims(text_h, [], [])}}
 
     # 5) retrieval + deterministic computation
     computed: list[float] = []
@@ -165,6 +200,24 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                                            "period": parsed.period_code, "value": obs.value_numeric,
                                            "release_status": rel}],
                         "calculations": ["direct observation lookup (no transformation)"]}
+        # dual-measure questions ("index and inflation") answer both series
+        ql = question.lower()
+        if "index" in ql and "inflation" in ql and ind in ("CPI_INDEX", "CPI_INFLATION_YOY"):
+            other_code = "CPI_INFLATION_YOY" if ind == "CPI_INDEX" else "CPI_INDEX"
+            o2 = find_observation(session, dataset_code="mospi_cpi", indicator_code=other_code,
+                                  geography_code=geo, period_code=parsed.period_code or "",
+                                  category_code=parsed.category_code or "GEN", sector=parsed.sector)
+            if o2 is not None and o2.value_numeric is not None:
+                computed.append(o2.value_numeric)
+                answer = (f"CPI index and inflation for {cat_name}, {geo.replace('_', ' ').title()}, "
+                          f"{parsed.sector} sector, {parsed.period_code}: index = "
+                          f"{obs.value_numeric if ind == 'CPI_INDEX' else o2.value_numeric:.2f} "
+                          f"(base 2024=100), inflation (YoY) = "
+                          f"{obs.value_numeric if ind == 'CPI_INFLATION_YOY' else o2.value_numeric:.2f}%, "
+                          f"release status: {rel}. Source: MoSPI eSankhyiki CPI.")
+                bundle_extra["observations"].append(
+                    {"observation_id": o2.observation_id, "period": parsed.period_code,
+                     "value": o2.value_numeric, "release_status": rel, "indicator": other_code})
 
     elif plan.intent == "COMPARISON":
         g2 = parsed.comparison_geography or "ALL_INDIA"
@@ -229,7 +282,45 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
                     f"{rt['start_value']:.2f} mm to {rt['end']} = {rt['end_value']:.2f} mm.")
                 computed += [rt["start_value"], rt["end_value"]]
         computed += [t["start_value"], t["end_value"], t["change"]]
-        ev_lines = []
+        # catalogue-wide causal-edge listing (counts / strongest / scope questions)
+        all_causal = [e for e in graph_edges(session)
+                      if e["relation_type"] in ("CORRELATED_WITH", "PREDICTS", "INFLUENCES", "CAUSES")]
+        def _corr_of(e):
+            for ev in e.get("evidence", []):
+                c = (ev.get("statistics") or {}).get("correlation") or {}
+                if isinstance(c, dict) and isinstance(c.get("correlation"), (int, float)):
+                    return c["correlation"]
+            return None
+        strongest = None
+        for e in all_causal:
+            c = _corr_of(e)
+            if c is not None:
+                computed.append(c)  # stated correlations must be in the validated value set
+            if c is not None and (strongest is None or abs(c) > abs(strongest[1])):
+                strongest = (e, c)
+        extra_lines = []
+        ql2 = question.lower()
+        if any(k in ql2 for k in ("association", "predictive", "precedence", "supported", "how many", "strongest", "list")):
+            extra_lines.append(f"Loaded graph holds {len(all_causal)} causal-type edge(s): " +
+                               ("; ".join(f"{e['source']} {e['relation_type']} {e['target']} "
+                                           f"[status={e['evidence_status']}, lag={e['properties'].get('lag')}, "
+                                           f"scope={e['properties'].get('temporal_scope')}]"
+                                           for e in all_causal) or "none"))
+            if strongest:
+                e0, c0 = strongest
+                extra_lines.append(f"Strongest contemporaneous association by |correlation|: "
+                                   f"{e0['source']} -> {e0['target']} with correlation {c0:.2f} "
+                                   f"({e0['relation_type']}, evidence status {e0['evidence_status']}). "
+                                   "Correlation is association, not causation.")
+        if geo != "ALL_INDIA":
+            scoped = [e for e in all_causal if (e["properties"] or {}).get("geography") == geo]
+            extra_lines.append(f"No causal-graph edge scoped to {geo} is loaded "
+                               f"({len(scoped)} found); the loaded causal run covers ALL_INDIA. "
+                               "Absence here is a coverage gap, not evidence of no relationship.")
+        if any(k in ql2 for k in ("crude", "oil", "fuel")):
+            extra_lines.append("No loaded dataset or graph edge covers crude oil / fuel prices in "
+                               "this system yet, so I cannot attribute CPI movement to them.")
+        ev_lines = list(extra_lines)
         for e in gev:
             ev_lines.append(
                 f"- {e['source']} {e['relation_type']} {e['target']} "
@@ -249,7 +340,8 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
               "causal contribution. Complementary series above are shown for their observed "
               "movement and labelled with their provenance.")
         bundle_extra = {"observations": _obs_bundle(rows), "calculations": ["start/end change over retrieved observations"],
-                        "graph_evidence": gev, "factor_observations": factor_obs}
+                        "graph_evidence": gev + [e for e in all_causal if e not in gev],
+                        "all_causal_edges": all_causal, "factor_observations": factor_obs}
 
     else:  # LOOKUP-like fallback
         rows = fetch(ind, geo, parsed.category_code or "GEN", parsed.sector)
