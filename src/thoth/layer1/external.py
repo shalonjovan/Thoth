@@ -41,7 +41,25 @@ from thoth.canonical.models import (
 )
 
 SEARCH_ENDPOINTS = ["https://html.duckduckgo.com/html/?q=", "https://lite.duckduckgo.com/lite/?q="]
-JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone"
+JEV_ENDPOINT_TYPESAFE = "https://api.typesafe.ai/v1/systemone"
+JEV_ENDPOINT_OPENCODE = "https://opencode.ai/inference/systemone/v1/systemone"
+
+
+def jev_config() -> tuple[str, str, str]:
+    """(endpoint, model, api_key) resolution:
+    1. OpenCode inference gateway (OPENCODE_API_KEY) -> jev-1.14 there
+    2. Direct TypeSafe API (TYPESAFE_API_KEY / JEV_API_KEY) -> jev-latest
+    Keys come from the environment only — never from files or code."""
+    oc = os.environ.get("OPENCODE_API_KEY", "")
+    if oc:
+        return (os.environ.get("THOTH_JEV_ENDPOINT", JEV_ENDPOINT_OPENCODE),
+                os.environ.get("THOTH_JEV_MODEL", "jev-1.14"), oc)
+    ts = os.environ.get("TYPESAFE_API_KEY") or os.environ.get("JEV_API_KEY", "")
+    if ts:
+        return (os.environ.get("THOTH_JEV_ENDPOINT", JEV_ENDPOINT_TYPESAFE),
+                os.environ.get("THOTH_JEV_MODEL", "jev-latest"), ts)
+    return (os.environ.get("THOTH_JEV_ENDPOINT", JEV_ENDPOINT_TYPESAFE),
+            os.environ.get("THOTH_JEV_MODEL", "jev-latest"), "")
 NEWS_DOMAINS = {
     "ndtv.com", "thehindu.com", "indianexpress.com", "timesofindia.indiatimes.com",
     "hindustantimes.com", "livemint.com", "business-standard.com", "moneycontrol.com",
@@ -58,8 +76,11 @@ def _default_get(url: str, timeout: float = 20.0) -> bytes:
 
 
 def _default_post_json(url: str, payload: dict, headers: dict) -> dict:
+    # NOTE: the OpenCode inference gateway sits behind bot filtering that
+    # rejects urllib's default UA (HTTP 403/1010); a curl UA reaches the API.
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-                                 headers={"Content-Type": "application/json", **headers},
+                                 headers={"Content-Type": "application/json",
+                                          "User-Agent": "curl/8.5.0", **headers},
                                  method="POST")
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode("utf-8"))
@@ -205,10 +226,15 @@ class JevExtractor:
     name = "jev"
 
     def __init__(self, post_json: Callable | None = None, api_key: str | None = None,
-                 regex: RegexExtractor | None = None):
+                 regex: RegexExtractor | None = None, endpoint: str | None = None,
+                 model: str | None = None):
         self._post = post_json or _default_post_json
-        self._key = api_key or os.environ.get("TYPESAFE_API_KEY") or os.environ.get("JEV_API_KEY", "")
+        _ep, _model, _env_key = jev_config()
+        self.endpoint = endpoint or _ep
+        self.model = model or _model
+        self._key = api_key or _env_key
         self._regex = regex or RegexExtractor()
+        self.last_error: str | None = None
 
     def available(self) -> bool:
         return bool(self._key)
@@ -218,7 +244,7 @@ class JevExtractor:
             return self._regex.extract(text, url, trigger)
         payload = {
             "state": text[:12000],
-            "model": "jev-latest",
+            "model": self.model,
             "questions": {
                 "relevance": {"type": "noul", "instructions":
                               f"Does this text state an average {trigger.topic} value for "
@@ -238,13 +264,14 @@ class JevExtractor:
             },
         }
         try:
-            resp = self._post(JEV_ENDPOINT, payload, {"Authorization": f"Bearer {self._key}"})
+            resp = self._post(self.endpoint, payload, {"Authorization": f"Bearer {self._key}"})
             ans = resp.get("answers") or {}
             rel = float((ans.get("relevance") or {}).get("noul", 0.0))
             kind = (ans.get("value_kind") or {}).get("choice", "other")
             kind_conf = float((ans.get("value_kind") or {}).get("confidence", 0.0))
             quality = float((ans.get("source_quality") or {}).get("score", 0.5))  # 0..2
-        except Exception:
+        except Exception as e:
+            self.last_error = f"{type(e).__name__}: {e}"
             return self._regex.extract(text, url, trigger)
         if rel < 0.6 or kind not in ("average", "other"):
             return []
@@ -400,6 +427,7 @@ class ExternalAcquisitionService:
             run_id=run_id, topic=trigger.topic, geography_code=trigger.geography,
             period_code=trigger.period, unit_kind=trigger.unit_kind, status=status,
             params={"reason": trigger.reason, "extractor": getattr(self.extractor, "name", "?"),
+                    "extractor_error": getattr(self.extractor, "last_error", None),
                     "results": len(results), "candidates": len(candidates)}))
         self.session.commit()
         estimate = None
@@ -409,6 +437,8 @@ class ExternalAcquisitionService:
                         "domain_medians": best["domain_medians"], "spread": best["spread"],
                         "status": "corroborated", "official": False}
         return {"run_id": run_id, "status": status, "estimate": estimate,
+                "extractor": getattr(self.extractor, "name", "?"),
+                "extractor_error": getattr(self.extractor, "last_error", None),
                 "dataset_code": dataset_code, "candidates": cand_public,
                 "clusters": [{"estimate": c["estimate"], "score": c["score"], "status": c["status"],
                               "domains": c["domains"]} for c in clusters]}

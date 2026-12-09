@@ -124,3 +124,33 @@ def test_ir_without_trigger_still_abstains(session):
     r = ask(session, "what is the price of an average smart phone in 2025 in india")
     assert r["status"] == "ABSTAIN"
     assert r["evidence_bundle"]["acquisition_trigger"]["endpoint"].startswith("POST /acquire")
+
+
+def test_jev_config_opencode_precedence(monkeypatch):
+    from thoth.layer1.external import jev_config
+    monkeypatch.setenv("OPENCODE_API_KEY", "test-oc-key")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "test-ts-key")
+    ep, model, key = jev_config()
+    assert ep == "https://opencode.ai/inference/systemone/v1/systemone"
+    assert model == "jev-1.14" and key == "test-oc-key"
+    monkeypatch.delenv("OPENCODE_API_KEY")
+    ep2, model2, key2 = jev_config()
+    assert ep2 == "https://api.typesafe.ai/v1/systemone" and model2 == "jev-latest"
+
+
+def test_jev_extractor_uses_opencode_endpoint(monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", "test-oc-key")
+    seen = {}
+
+    def fake_post(url, payload, headers):
+        seen["url"], seen["model"], seen["auth"] = url, payload.get("model"), headers.get("Authorization")
+        return {"answers": {"relevance": {"noul": 0.9},
+                            "value_kind": {"choice": "average", "confidence": 0.9},
+                            "source_quality": {"score": 1.2}}}
+
+    jev = JevExtractor(post_json=fake_post)
+    out = jev.extract("The average smartphone price in India in 2025 was ₹24,999.",
+                      "https://www.ndtv.com/x", _trigger())
+    assert seen["url"] == "https://opencode.ai/inference/systemone/v1/systemone"
+    assert seen["model"] == "jev-1.14" and seen["auth"] == "Bearer test-oc-key"
+    assert out and out[0].extractor == "jev"
