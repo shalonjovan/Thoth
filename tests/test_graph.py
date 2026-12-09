@@ -33,14 +33,14 @@ def _var_series(session, indicator, category, sector="Combined"):
 
 
 def _demo_causal(session):
-    p1, food = _var_series(session, "CPI_INFLATION_YOY", "01")
-    p2, head = _var_series(session, "CPI_INFLATION_YOY", "GEN")
+    p1, food = _var_series(session, "CPI_INDEX", "01")
+    p2, head = _var_series(session, "CPI_INDEX", "GEN")
     rain_rows = series(session, dataset_code="demo_rainfall_monthly",
                        indicator_code="RAINFALL_MM", geography_code="ALL_INDIA",
                        category_code="TOTAL")
     smap = {
-        "CPI_INFLATION_YOY:01": AlignedSeries("CPI_INFLATION_YOY:01", p1, food, _desc(unit="percent", measurement_type="rate")),
-        "CPI_INFLATION_YOY:GEN": AlignedSeries("CPI_INFLATION_YOY:GEN", p2, head, _desc(unit="percent", measurement_type="rate")),
+        "CPI_INDEX:01": AlignedSeries("CPI_INDEX:01", p1, food, _desc()),
+        "CPI_INDEX:GEN": AlignedSeries("CPI_INDEX:GEN", p2, head, _desc()),
         "RAINFALL_MM:TOTAL": AlignedSeries("RAINFALL_MM:TOTAL", [r["period_code"] for r in rain_rows],
                                            [r["value"] for r in rain_rows],
                                            _desc(unit="mm", measurement_type="rainfall_mm")),
@@ -59,8 +59,8 @@ def test_unified_graph_published_partof_and_causal_coexist(session):
     assert kv.version == "kg-v1"
     ns = nodes(session, kv.version)
     ids = {n["node_id"] for n in ns}
-    assert "cpt:variable:CPI_INFLATION_YOY:01" in ids
-    assert "cpt:variable:CPI_INFLATION_YOY:GEN" in ids
+    assert "cpt:variable:CPI_INDEX:01" in ids
+    assert "cpt:variable:CPI_INDEX:GEN" in ids
     es = edges(session, kv.version)
     types = {e["relation_type"] for e in es}
     assert "PART_OF" in types  # hierarchy preserved, distinct from causal edges
@@ -70,7 +70,7 @@ def test_unified_graph_published_partof_and_causal_coexist(session):
 
 def test_traversal_paths_carry_evidence_status(session):
     kv = latest_version(session)
-    food_var = "cpt:variable:CPI_INFLATION_YOY:01"
+    food_var = "cpt:variable:CPI_INDEX:01"
     nb = neighbors(session, food_var, kv.version)
     assert any(e["relation_type"] == "MEASURED_FOR" for e in nb)
     ps = paths(session, food_var, "cpt:category:01", max_depth=2, graph_version=kv.version)

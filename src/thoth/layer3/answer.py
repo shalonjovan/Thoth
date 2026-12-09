@@ -1,0 +1,277 @@
+"""IR orchestration (§19, §22): understand -> plan -> retrieve/calculate ->
+graph-reason -> validate claims -> grounded answer (or clarify/abstain).
+
+Every ANSWERED response carries an evidence bundle: observation IDs, release
+statuses, calculations, dataset/graph versions and caveats (§19.5)."""
+from __future__ import annotations
+
+from sqlalchemy.orm import Session
+
+from thoth.canonical.models import DatasetRelease
+from thoth.canonical.store import latest_observations
+from thoth.layer1.catalogue import (
+    catalogue, find_observation, period_release_status, series,
+)
+from thoth.layer2.graph.integrate import latest_version
+from thoth.layer2.graph.traverse import edges as graph_edges
+from thoth.layer3 import statistics as stats
+from thoth.layer3.llm import phraser
+from thoth.layer3.planning import plan_query
+from thoth.layer3.understanding import parse_question
+from thoth.layer3.validation import validate_claims
+
+IND_LABEL = {"CPI_INDEX": "CPI index (2024=100)", "CPI_INFLATION_YOY": "CPI inflation, YoY (%)"}
+
+
+def _release_info(session: Session) -> dict:
+    rows = session.query(DatasetRelease).all()
+    return {"releases": [{"source_release_id": r.source_release_id, "status": r.release_status.value,
+                          "state": r.state.value} for r in rows]}
+
+
+def _ctx(session, plan):
+    kv = latest_version(session)
+    return {"graph_version": kv.version if kv else None,
+            "ontology_versions": kv.ontology_version if kv else None,
+            "causal_version": kv.causal_version if kv else None,
+            "releases": _release_info(session)}
+
+
+def _obs_bundle(rows):
+    return [{"observation_id": r["observation_id"], "period": r["period_code"],
+             "value": r["value"], "release_status": period_release_status(r["period_code"])}
+            for r in rows]
+
+
+def _graph_evidence_for(session, parsed):
+    """Edges touching the parsed variable concept, with scope/status (§19.4)."""
+    if not parsed.indicator or not parsed.category_code:
+        return []
+    var = f"cpt:variable:{parsed.indicator}:{parsed.category_code}"
+    out = []
+    for e in graph_edges(session):
+        if e["source"] == var or e["target"] == var:
+            if e["relation_type"] in ("PART_OF", "MEASURED_BY", "MEASURED_FOR", "HAS_UNIT", "MEASURED_IN"):
+                continue  # structural ontology edges are context, not causal evidence
+            out.append(e)
+    return out
+
+
+def ask(session: Session, question: str, context: dict | None = None) -> dict:
+    parsed = parse_question(question, context)
+    cat = catalogue(session)
+    plan = plan_query(parsed, cat)
+    base = {"question": question, "parsed_query": parsed.model_dump(),
+            "plan": plan.model_dump(), "evidence_bundle": {"context": _ctx(session, plan)}}
+
+    # 1) methodology needs no data
+    if plan.intent == "METHODOLOGY":
+        text = ("CPI inflation (YoY) = 100 × (index_t / index_{t−12} − 1), using the CPI "
+                "index with base 2024=100. The published inflation figure is the year-on-year "
+                "rate; month-on-month change is the difference between consecutive index values. "
+                f"Source: MoSPI eSankhyiki CPI (base 2024=100).")
+        vals = validate_claims(text, [], [])
+        return {**base, "status": "ANSWERED", "answer": text,
+                "evidence_bundle": {**base["evidence_bundle"], "method": text,
+                                    "claim_validation": vals}}
+
+    # 2) clarification before any retrieval
+    if plan.clarification_needed:
+        return {**base, "status": "CLARIFY",
+                "answer": "I need one clarification before answering: " + "; ".join(plan.clarification_needed) +
+                          ". Please specify, or I can proceed with year-on-year inflation if you confirm.",
+                "evidence_bundle": {**base["evidence_bundle"], "clarifications": plan.clarification_needed}}
+
+    # 3) missing data -> abstain with handoff (never fabricate)
+    if plan.missing_datasets:
+        reasons = "; ".join(m["reason"] for m in plan.missing_datasets)
+        return {**base, "status": "ABSTAIN",
+                "answer": f"I cannot answer from the loaded data: {reasons}. "
+                          "A Layer 1 acquisition request has been recorded in the plan; "
+                          "I will not guess a value.",
+                "evidence_bundle": {**base["evidence_bundle"], "missing_datasets": plan.missing_datasets}}
+
+    ind = parsed.indicator or "CPI_INFLATION_YOY"
+    label = IND_LABEL.get(ind, ind)
+    cat_name = parsed.category_name or "CPI (General)"
+    geo = parsed.geography_code
+
+    # forecast: no validated forecasting support in this slice
+    if plan.intent == "PREDICTION":
+        return {**base, "status": "ABSTAIN",
+                "answer": "I cannot produce a supported forecast: no validated forecasting "
+                          "model is configured for this series in this system, and extrapolation "
+                          "would be speculation. I can report the observed trend instead.",
+                "evidence_bundle": {**base["evidence_bundle"], "reason": "unsupported_forecast"}}
+
+    # 4) data-quality / availability
+    if plan.intent == "DATA_QUALITY":
+        periods = []
+        if parsed.period_start:
+            # all loaded periods in window (or full coverage)
+            srows = series(session, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
+                           geography_code=geo, category_code="GEN", sector=parsed.sector)
+            periods = [r["period_code"] for r in srows
+                       if not parsed.period_start or parsed.period_start <= r["period_code"] <= (parsed.period_end or "9999-99")]
+        prov = [p for p in periods if period_release_status(p) == "provisional"]
+        fin = [p for p in periods if period_release_status(p) == "final"]
+        text = (f"Release status for {geo} CPI in the loaded data: provisional months = "
+                f"{prov or 'none'}; final months = {fin[:3]}{'...' if len(fin) > 3 else ''} "
+                f"({len(fin)} total). October 2026 was provisional at the assignment date "
+                "(3 Dec 2026) with the next release due 14 Dec 2026.")
+        vals = validate_claims(text, [], [])
+        return {**base, "status": "ANSWERED", "answer": text,
+                "evidence_bundle": {**base["evidence_bundle"],
+                                    "release_statuses": {"provisional": prov, "final": fin},
+                                    "claim_validation": vals}}
+    if plan.intent == "AVAILABILITY":
+        cpi = next((c for c in cat if c["dataset_code"] == "mospi_cpi"), {})
+        text = (f"Loaded CPI coverage: {cpi.get('coverage', {}).get('period_start')} to "
+                f"{cpi.get('coverage', {}).get('period_end')}; geographies: "
+                f"{', '.join(cpi.get('geographies', []))}; datasets in catalogue: "
+                f"{', '.join(c['dataset_code'] for c in cat)}.")
+        return {**base, "status": "ANSWERED", "answer": text,
+                "evidence_bundle": {**base["evidence_bundle"], "catalogue": cat,
+                                    "claim_validation": validate_claims(text, [], [])}}
+
+    # 5) retrieval + deterministic computation
+    computed: list[float] = []
+    bundle_extra: dict = {}
+    answer = ""
+
+    def fetch(ind_code, g, cat_code, sector):
+        rows = series(session, dataset_code="mospi_cpi", indicator_code=ind_code,
+                      geography_code=g, category_code=cat_code, sector=sector)
+        if parsed.period_start:
+            rows = [r for r in rows if parsed.period_start <= r["period_code"] <= (parsed.period_end or "9999-99")]
+        return rows
+
+    if plan.intent == "LOOKUP":
+        obs = find_observation(session, dataset_code="mospi_cpi", indicator_code=ind,
+                               geography_code=geo, period_code=parsed.period_code or parsed.period_end or "",
+                               category_code=parsed.category_code or "GEN", sector=parsed.sector)
+        if obs is None:
+            return {**base, "status": "ABSTAIN",
+                    "answer": f"No loaded observation for {label}, {cat_name}, {geo}, "
+                              f"{parsed.period_code} ({parsed.sector}). I will not guess.",
+                    "evidence_bundle": {**base["evidence_bundle"], "reason": "observation_not_found"}}
+        rel = period_release_status(parsed.period_code)
+        computed = [obs.value_numeric]
+        answer = (f"{label} for {cat_name}, {geo.replace('_', ' ').title()}, {parsed.sector} sector, "
+                  f"{parsed.period_code}: {obs.value_numeric:.2f} "
+                  f"({'%' if ind == 'CPI_INFLATION_YOY' else 'index points, base 2024=100'}), "
+                  f"release status: {rel}. Source: MoSPI eSankhyiki CPI.")
+        bundle_extra = {"observations": [{"observation_id": obs.observation_id,
+                                           "period": parsed.period_code, "value": obs.value_numeric,
+                                           "release_status": rel}],
+                        "calculations": ["direct observation lookup (no transformation)"]}
+
+    elif plan.intent == "COMPARISON":
+        g2 = parsed.comparison_geography or "ALL_INDIA"
+        o1 = find_observation(session, dataset_code="mospi_cpi", indicator_code=ind, geography_code=geo,
+                              period_code=parsed.period_code or "", category_code=parsed.category_code or "GEN",
+                              sector=parsed.sector)
+        o2 = find_observation(session, dataset_code="mospi_cpi", indicator_code=ind, geography_code=g2,
+                              period_code=parsed.period_code or "", category_code=parsed.category_code or "GEN",
+                              sector=parsed.sector)
+        if o1 is None or o2 is None:
+            return {**base, "status": "ABSTAIN",
+                    "answer": "One side of the comparison is not in the loaded data; I cannot compare.",
+                    "evidence_bundle": {**base["evidence_bundle"], "reason": "comparison_side_missing"}}
+        diff = round(o1.value_numeric - o2.value_numeric, 2)
+        computed = [o1.value_numeric, o2.value_numeric, diff]
+        answer = (f"For {parsed.period_code} ({parsed.sector}): {geo} = {o1.value_numeric:.2f}, "
+                  f"{g2} = {o2.value_numeric:.2f}; difference = {diff:.2f} points. "
+                  f"Release status: {period_release_status(parsed.period_code)}. Source: MoSPI eSankhyiki CPI.")
+        bundle_extra = {"observations": [_obs_bundle([{"observation_id": o.observation_id, "period_code": parsed.period_code, "value": o.value_numeric}])[0] for o in (o1, o2)],
+                        "calculations": [f"{o1.value_numeric:.2f} − {o2.value_numeric:.2f} = {diff:.2f}"]}
+
+    elif plan.intent == "TREND":
+        rows = fetch(ind, geo, parsed.category_code or "GEN", parsed.sector)
+        if parsed.measurement == "MOM_CHANGE":
+            mc = stats.mom_changes(rows)
+            computed = [r["value"] for r in mc]
+            answer = (f"Month-on-month CPI index changes for {cat_name}, {geo}, "
+                      f"{parsed.period_start} to {parsed.period_end}: " +
+                      ", ".join(f"{r['period_code']}: {r['value']:+.2f}" for r in mc) + ".")
+            bundle_extra = {"observations": _obs_bundle(rows), "calculations": ["index_t − index_{t−1} per month"]}
+        elif not rows:
+            return {**base, "status": "ABSTAIN", "answer": "No loaded series for that selection.",
+                    "evidence_bundle": {**base["evidence_bundle"], "reason": "empty_series"}}
+        else:
+            t = stats.trend_summary(rows)
+            computed = [t["start_value"], t["end_value"], t["change"], t["min"]["value"], t["max"]["value"]]
+            answer = (f"{label} for {cat_name}, {geo}, {parsed.sector}: {t['start']} = {t['start_value']:.2f} to "
+                      f"{t['end']} = {t['end_value']:.2f} (change {t['change']:+.2f} points over {t['n']} months). "
+                      f"Highest: {t['max']['period']} ({t['max']['value']:.2f}); lowest: {t['min']['period']} ({t['min']['value']:.2f}). "
+                      "Source: MoSPI eSankhyiki CPI.")
+            bundle_extra = {"observations": _obs_bundle(rows), "calculations": ["start/end/min/max over retrieved monthly observations"]}
+
+    elif plan.intent in ("EXPLANATION", "CAUSAL_ANALYSIS"):
+        rows = fetch(ind, geo, parsed.category_code or "01", parsed.sector)
+        if not rows:
+            return {**base, "status": "ABSTAIN", "answer": "No loaded series for that selection.",
+                    "evidence_bundle": {**base["evidence_bundle"], "reason": "empty_series"}}
+        t = stats.trend_summary(rows)
+        gev = _graph_evidence_for(session, parsed)
+        # candidate factor movement: rainfall fixture vs food inflation window
+        factor_lines, factor_obs = [], []
+        if parsed.category_code == "01":
+            rain = [r for r in series(session, dataset_code="demo_rainfall_monthly",
+                                      indicator_code="RAINFALL_MM", geography_code="ALL_INDIA",
+                                      category_code="TOTAL")
+                    if not parsed.period_start or parsed.period_start <= r["period_code"] <= (parsed.period_end or "9999-99")]
+            if rain:
+                rt = stats.trend_summary(rain)
+                factor_obs = _obs_bundle(rain)
+                factor_lines.append(
+                    f"Rainfall fixture (NOT official data) over the same window: {rt['start']} = "
+                    f"{rt['start_value']:.2f} mm to {rt['end']} = {rt['end_value']:.2f} mm.")
+                computed += [rt["start_value"], rt["end_value"]]
+        computed += [t["start_value"], t["end_value"], t["change"]]
+        ev_lines = []
+        for e in gev:
+            ev_lines.append(
+                f"- {e['source']} {e['relation_type']} {e['target']} "
+                f"[status={e['evidence_status']}, lag={e['properties'].get('lag')}, "
+                f"scope={e['properties'].get('temporal_scope')}, "
+                f"causal_claim_allowed={e['causal_claim_allowed']}]")
+        answer = (
+            f"Observed movement: {label} for {cat_name}, {geo}, {parsed.sector} sector moved from "
+            f"{t['start_value']:.2f} ({t['start']}) to {t['end_value']:.2f} ({t['end']}), "
+            f"a change of {t['change']:+.2f} points. That is the measured change; earlier data remain "
+            "available in the evidence bundle.\n"
+            + ("\n".join(factor_lines) + "\n" if factor_lines else "")
+            + "Graph evidence considered:\n" + ("\n".join(ev_lines) if ev_lines else "- none loaded")
+            + "\nCaveat: CPI alone cannot establish why inflation changed. Any INFLUENCES/"
+              "CAUSAL_HYPOTHESIS edge above is a candidate explanation supported to the stated "
+              "evidence level only — it is not an established cause, and movement size is not "
+              "causal contribution. Complementary series above are shown for their observed "
+              "movement and labelled with their provenance.")
+        bundle_extra = {"observations": _obs_bundle(rows), "calculations": ["start/end change over retrieved observations"],
+                        "graph_evidence": gev, "factor_observations": factor_obs}
+
+    else:  # LOOKUP-like fallback
+        rows = fetch(ind, geo, parsed.category_code or "GEN", parsed.sector)
+        if not rows:
+            return {**base, "status": "ABSTAIN", "answer": "No loaded observation matches.",
+                    "evidence_bundle": {**base["evidence_bundle"], "reason": "empty_series"}}
+        last = rows[-1]; computed = [last["value"]]
+        answer = f"Latest loaded {label} for {cat_name}, {geo}: {last['value']:.2f} in {last['period_code']}."
+        bundle_extra = {"observations": _obs_bundle(rows)}
+
+    # optional LLM phrasing (validated output re-checked; fallback = template)
+    phrase = phraser()
+    if phrase:
+        alt = phrase("Rewrite the answer faithfully from the evidence. Never add causation "
+                     "or new numbers.", answer)
+        if alt and validate_claims(alt, bundle_extra.get("graph_evidence", []), computed)["valid"]:
+            answer = alt
+
+    vals = validate_claims(answer, bundle_extra.get("graph_evidence", []), computed)
+    if not vals["valid"]:
+        # deterministic safeguard: fall back note forces qualification
+        answer = answer + "\n[Claim validation note: " + "; ".join(vals["issues"]) + "]"
+    return {**base, "status": "ANSWERED", "answer": answer,
+            "evidence_bundle": {**base["evidence_bundle"], **bundle_extra,
+                                "claim_validation": vals}}

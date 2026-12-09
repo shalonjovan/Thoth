@@ -86,11 +86,18 @@ def discover(series_map: dict[str, AlignedSeries], *,
     run_id = "causal-" + hashlib.sha256(
         f"{RUN_VERSION}|{periods}|{sorted(names)}".encode()).hexdigest()[:12]
 
-    # transforms: index-like series -> log changes; already-rate series pass through
+    # transforms: level-like series (index, rainfall, price) -> log changes;
+    # already-rate series pass through. All series are truncated to the same
+    # transformed period axis so lengths always match.
+    level_like = {"index", "rainfall_mm", "price", "level"}
+    has_level = any(desc[n].get("measurement_type") in level_like for n in names)
     trans: dict[str, np.ndarray] = {}
     for n in names:
-        trans[n] = _logch(aligned[n]) if desc[n].get("measurement_type") == "index" else aligned[n]
-    tperiods = periods[1:] if names and desc[names[0]].get("measurement_type") == "index" else periods
+        if desc[n].get("measurement_type") in level_like:
+            trans[n] = _logch(aligned[n])
+        else:
+            trans[n] = aligned[n][1:] if has_level else aligned[n]
+    tperiods = periods[1:] if has_level else periods
 
     # --- compatibility pre-check (all pairs share run-level descriptors) ---
     compat_issues = []

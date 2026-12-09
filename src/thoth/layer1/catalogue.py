@@ -78,6 +78,15 @@ def category_hierarchy(session: Session) -> list[dict]:
             for n in session.scalars(select(ClassificationNode)).all()]
 
 
+# Source release calendar for the loaded CPI fixture (assignment §2.4):
+# Oct-2026 was provisional at 3 Dec 2026 (due final 14 Dec 2026); Sep-2026 final.
+PERIOD_RELEASE_STATUS = {"2026-10": "provisional"}
+
+
+def period_release_status(period_code: str) -> str:
+    return PERIOD_RELEASE_STATUS.get(period_code, "final")
+
+
 def check_compatibility(a: dict, b: dict) -> dict:
     """§8.3–8.5: refuse pairings across mismatched frequency/geography/unit.
     `a`/`b` are catalogue-compatibility descriptors (frequency, geography_level, unit)."""
