@@ -54,7 +54,7 @@ def test_ui_served(client):
 def test_separate_graph_endpoints(client):
     ont = client.get("/ontology-graph").json()
     assert ont["available"] and ont["stats"]["edges"] > 0
-    assert all(e["relation_type"] in ("PART_OF", "MEASURED_BY", "MEASURED_FOR", "MEASURED_IN", "HAS_UNIT")
+    assert all(e["relation_type"] in ("PART_OF", "MEASURED_BY", "MEASURED_FOR", "MEASURED_IN", "HAS_UNIT", "ATTRIBUTE_OF", "SEMANTIC_FK")
                for e in ont["edges"])
     cau = client.get("/causal-graph").json()
     assert cau["stats"]["edges"] >= 0
