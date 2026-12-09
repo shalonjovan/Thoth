@@ -17,36 +17,48 @@ def _specs():
 
 
 def ingest_all(session, live: bool = False) -> list[dict]:
+    from thoth.layer1.connectors.factory import make_connector
     svc = IngestionService(session, raw_dir="data/raw")
-    specs = _specs()
     results = []
-    cpi = MospiCpiConnector(live=live)
-    specs_cpi = specs["mospi_cpi"]
-    slices = None
-    if live:
-        slices = [(1, 3, y, m) for (y, m) in [(2025, i) for i in range(1, 13)] + [(2026, i) for i in range(1, 11)]]
-    run = svc.run(specs_cpi, cpi, params={"slices": slices} if slices else {})
-    results.append({"dataset": "mospi_cpi", "status": run.status, "fetched": run.fetched,
-                    "accepted": run.accepted, "rejected": run.rejected, "errors": run.errors[:5]})
-    if "demo_rainfall_monthly" in specs:
-        run2 = svc.run(specs["demo_rainfall_monthly"], ManualCsvConnector())
-        results.append({"dataset": "demo_rainfall_monthly", "status": run2.status,
-                        "fetched": run2.fetched, "accepted": run2.accepted,
-                        "rejected": run2.rejected, "errors": run2.errors[:5]})
+    for code, spec in _specs().items():
+        # Only specs with a verified endpoint are ingested; unverified
+        # candidate sources (endpoint="") are reported, never guessed.
+        if not spec.endpoint:
+            results.append({"dataset": code, "status": "SKIPPED_UNVERIFIED_ENDPOINT",
+                            "fetched": 0, "accepted": 0, "rejected": 0,
+                            "errors": ["no verified endpoint configured"]})
+            continue
+        conn = make_connector(spec, live=live)
+        params = {}
+        if live and spec.access_method == "api":
+            params = {"slices": [(1, 3, y, m) for (y, m) in
+                                  [(2025, i) for i in range(1, 13)] + [(2026, i) for i in range(1, 11)]]}
+        run = svc.run(spec, conn, params=params)
+        results.append({"dataset": code, "status": run.status, "fetched": run.fetched,
+                        "accepted": run.accepted, "rejected": run.rejected, "errors": run.errors[:5]})
     return results
+
+
+def refresh_check(session, today=None) -> list[dict]:
+    from thoth.layer1.refresh import RefreshService
+    svc = RefreshService(session)
+    return [svc.evaluate(spec.dataset_code, today=today) for spec in _specs().values()]
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="thoth-ingest")
-    ap.add_argument("command", choices=["ingest-fixture", "ingest-live"])
+    ap.add_argument("command", choices=["ingest-fixture", "ingest-live", "refresh-check"])
     ap.add_argument("--db", default=None)
     args = ap.parse_args(argv)
     factory = session_factory(args.db)
     session = factory()
     try:
+        if args.command == "refresh-check":
+            print(json.dumps(refresh_check(session), indent=2))
+            return 0
         results = ingest_all(session, live=args.command == "ingest-live")
         print(json.dumps(results, indent=2))
-        return 0 if all(r["status"] in ("SUCCESS", "NO_NEW_RELEASE") for r in results) else 1
+        return 0 if all(r["status"] in ("SUCCESS", "NO_NEW_RELEASE", "SKIPPED_UNVERIFIED_ENDPOINT") for r in results) else 1
     finally:
         session.close()
 

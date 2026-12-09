@@ -44,6 +44,9 @@ class SourceSpec(BaseModel):
     rate_limit_per_sec: float = 2.0
     retries: int = 3
     official: bool = True
+    required_measures: list[str] = Field(default_factory=list)
+    classification_system: str = ""
+    refresh_cadence_days: int | None = None
     mapping: list[MappingRule] = Field(default_factory=list)
     validation: list[ValidationRule] = Field(default_factory=list)
 

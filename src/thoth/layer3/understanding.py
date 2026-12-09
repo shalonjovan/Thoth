@@ -10,11 +10,11 @@ from datetime import date
 
 from pydantic import BaseModel, Field
 
-MONTHS = {"january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
-          "july": 7, "august": 8, "september": 9, "sept": 9, "october": 10, "november": 11, "december": 12}
+from thoth.canonical.constants import MONTH_TO_NUM as MONTHS
+from thoth.canonical.geographies import TEXT_ALIASES
 
-GEOGRAPHIES = [("tamil nadu", "TAMIL_NADU"), ("maharashtra", "MAHARASHTRA"),
-               ("karnataka", "KARNATAKA"), ("all india", "ALL_INDIA"), ("india", "ALL_INDIA")]
+# longest alias first so "nct of delhi" beats "delhi", "uttar pradesh" beats "pradesh" fragments
+GEOGRAPHIES = sorted(TEXT_ALIASES.items(), key=lambda kv: -len(kv[0]))
 
 CATEGORIES = [("food and beverages", "01"), ("food", "01"), ("paan", "02"), ("tobacco", "02"),
               ("clothing and footwear", "03"), ("clothing", "03"), ("footwear", "03"),

@@ -17,17 +17,26 @@ def _desc(unit, mtype):
             "measurement_type": mtype}
 
 
-def _series(session, dataset, indicator, category):
+def _primary_prices_dataset(session) -> str | None:
+    from thoth.layer1.catalogue import catalogue
+    for c in catalogue(session):
+        if c["domain"] == "prices" and "CPI_INDEX" in (c.get("indicators") or []):
+            return c["dataset_code"]
+    return None
+
+
+def _series(session, dataset, indicator, category, sector=None):
     rows = series(session, dataset_code=dataset, indicator_code=indicator,
-                  geography_code="ALL_INDIA", category_code=category,
-                  sector="Combined" if dataset == "mospi_cpi" else None)
+                  geography_code="ALL_INDIA", category_code=category, sector=sector)
     return [r["period_code"] for r in rows], [r["value"] for r in rows]
 
 
 def build_demo_graph(session: Session) -> dict:
+    from thoth.layer1.catalogue import catalogue as _cat
+    present = {c["dataset_code"] for c in _cat(session)}
     builder = OntologyBuilder()
     ontologies = []
-    for code in ("mospi_cpi", "demo_rainfall_monthly"):
+    for code in sorted(present):
         art = builder.build(session, code)
         builder.publish(session, art)
         ontologies.append(art)
@@ -42,13 +51,18 @@ def build_demo_graph(session: Session) -> dict:
     from thoth.layer1.catalogue import category_hierarchy
     divisions = sorted(n["code"] for n in category_hierarchy(session)
                        if n["level"] == "division")
+    primary = _primary_prices_dataset(session)
     smap = {}
     for code in ["GEN"] + divisions:
-        periods, values = _series(session, "mospi_cpi", "CPI_INDEX", code)
+        periods, values = _series(session, primary, "CPI_INDEX", code, sector="Combined")
         if len(values) >= 12:
             smap[f"CPI_INDEX:{code}"] = AlignedSeries(
                 f"CPI_INDEX:{code}", periods, values, _desc("index_points", "index"))
-    p_rain, rain = _series(session, "demo_rainfall_monthly", "RAINFALL_MM", "TOTAL")
+    # complementary weather dataset discovered by indicator, not by code literal
+    from thoth.layer1.catalogue import dataset_indicators as _di
+    rain_ds = next((c for c in sorted(present)
+                    if "RAINFALL_MM" in _di(session, c)), None)
+    p_rain, rain = _series(session, rain_ds, "RAINFALL_MM", "TOTAL") if rain_ds else ([], [])
     if rain:
         smap["RAINFALL_MM:TOTAL"] = AlignedSeries(
             "RAINFALL_MM:TOTAL", p_rain, rain, _desc("mm", "rainfall_mm"))

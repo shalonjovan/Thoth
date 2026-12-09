@@ -1,0 +1,20 @@
+spec_version: "1.0"
+source_code: rbi
+organisation: "Reserve Bank of India"
+source_name: "RBI Database on Indian Economy (DBIE)"
+url: ""
+access_method: api
+licence: "Verify DBIE terms of use before redistribution"
+trust_status: unverified
+dataset_code: rbi_dbie_macro
+dataset_title: "RBI macro-financial series (rates, exchange rates, credit)"
+description: "CANDIDATE complementary source (handbook §25). Endpoint UNVERIFIED: confirm the current DBIE access method, series codes, frequency and licence at the source, then fill endpoint/validation before enabling. Series have mixed frequencies — align per-series, never assume monthly."
+domain: finance
+frequency: mixed
+geography_level: country
+update_schedule: "per-series release calendar (verify)"
+endpoint: ""
+method: GET
+params: {}
+official: true
+validation: []

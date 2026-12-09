@@ -27,7 +27,7 @@ from thoth.layer1.catalogue import check_compatibility
 from thoth.layer2.causal.models import (
     CausalEffect, EvidenceAssessment, RelationshipArtifact,
 )
-from thoth.layer2.causal.stats import adf_pvalue, bh_fdr, granger, log_changes, ols_effect, pearson
+from thoth.layer2.causal.stats import bh_fdr, granger, log_changes, ols_effect, pc_skeleton, pearson, stationarity_report
 
 Q_THRESHOLD = 0.10
 STRONG_IDENTIFICATION = {"iv", "did", "rct_like"}
@@ -99,6 +99,20 @@ def discover(series_map: dict[str, AlignedSeries], *,
             trans[n] = aligned[n][1:] if has_level else aligned[n]
     tperiods = periods[1:] if has_level else periods
 
+    # --- stationarity + PC-stable skeleton (sensitivity analysis) ---
+    stationarity = {n: stationarity_report(trans[n]) for n in names}
+    pc_info: dict = {"edges": [], "method": "pc_stable_skeleton_fisherz", "alpha": 0.05,
+                     "note": "sensitivity only — skeleton adjacency never creates or removes artifacts by itself"}
+    pc_adjacent: set[tuple] = set()
+    if 3 <= len(names) <= 16:
+        try:
+            mat = np.column_stack([trans[n] for n in names])
+            pc_edges, _seps = pc_skeleton(mat, alpha=0.05, max_level=3, max_cond=3)
+            pc_info["edges"] = [[names[i], names[j]] for i, j in pc_edges]
+            pc_adjacent = {(names[i], names[j]) for i, j in pc_edges} | {(names[j], names[i]) for i, j in pc_edges}
+        except Exception as _e:  # sensitivity must never break the primary pipeline
+            pc_info["error"] = str(_e)
+
     # --- compatibility pre-check (all pairs share run-level descriptors) ---
     compat_issues = []
     for i, a in enumerate(names):
@@ -141,12 +155,12 @@ def discover(series_map: dict[str, AlignedSeries], *,
                                 "frequency": desc[a].get("frequency", "monthly"),
                                 "contemporaneous": False},
                     provenance={"run_id": run_id, "generator": RUN_VERSION,
-                                "methods": ["pearson", "granger_ols_f", "bh_fdr", "split_half"],
+                                "methods": ["pearson", "granger_ols_f", "bh_fdr", "split_half", "pc_stable_skeleton_sensitivity", "adf_kpss_stationarity"],
                                 "alignment": "log-changes for index series; native otherwise",
                                 "geography": geography})
         ev = EvidenceAssessment()
         ev.data_quality = {"n": int(n), "periods": [tperiods[0], tperiods[-1]] if tperiods else [],
-                           "adf_pvalue_logchange_target": adf_pvalue(trans[b])}
+                           "stationarity_target": stationarity.get(b)}
         ev.temporal = {"lag_months": 1, "frequency": desc[a].get("frequency", "monthly"),
                        "temporal_ordering": "source leads target by lag (Granger tested direction)"}
         ev.expert_knowledge = {"plausible": "supported", "forbidden": "contradicted"}.get(constraint, "unknown")
@@ -179,7 +193,8 @@ def discover(series_map: dict[str, AlignedSeries], *,
         F2, p2, _ = granger(trans[a], trans[b], lag=2)
         lag2_q = bh_fdr([p2])[0] if False else p2  # raw p recorded; primary decision uses lag-1 q
         stab = _split_half_sign_stable(trans[a], trans[b], lag=1)
-        ev.robustness_detail = {"split_half": stab, "lag2_pvalue": p2}
+        ev.robustness_detail = {"split_half": stab, "lag2_pvalue": p2,
+                                "pc_skeleton_adjacent": (a, b) in pc_adjacent}
         if discusses and stab.get("stable"):
             ev.robustness = "stable"
         elif discusses:
@@ -265,7 +280,7 @@ def discover(series_map: dict[str, AlignedSeries], *,
     return {"run_id": run_id, "version": RUN_VERSION, "artifacts": artifacts, "rejected": rejected,
             "diagnostics": {"compatible": True, "n_series": len(names), "periods": [periods[0], periods[-1]] if periods else [],
                             "n_tests": {"granger_ordered_pairs": len(granger_tests)},
-                            "adf_pvalues": {n: adf_pvalue(trans[n]) for n in names}},
+                            "stationarity": stationarity, "pc_skeleton": pc_info},
             "provenance": {"run_id": run_id, "generator": RUN_VERSION,
                            "generated_at": datetime.now(timezone.utc).isoformat(),
                            "q_threshold": Q_THRESHOLD,

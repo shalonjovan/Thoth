@@ -34,9 +34,15 @@ def test_http_429_then_success_after_retry():
         return {"data": payload["slices"][0]["rows"], "meta_data": {"totalPages": 1}}
 
     conn = MospiCpiConnector(live=True, http_get=flaky, sleep=lambda *_: None)
-    # live path needs slices param
-    run = _run(conn)
-    # default slice (1,3,2025,1) succeeds on retry
+    # live path requires explicit slices (no silent default slice)
+    factory = session_factory("sqlite://")
+    s = factory()
+    try:
+        run = IngestionService(s, raw_dir="/tmp/opencode/thoth_raw_test").run(
+            _spec(), conn, params={"slices": [(1, 3, 2025, 1)]})
+    finally:
+        s.close()
+    # slice (1,3,2025,1) succeeds on retry after the 429
     assert run.status == "SUCCESS" and calls["n"] >= 2
 
 

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from thoth.canonical.models import (
     ClassificationNode, DataSource, Dataset, DatasetRelease, Geography,
     Indicator, IngestionRun, Observation, PublicationState, RawSnapshot,
-    ReleaseStatus, TimePeriod, Unit,
+    ReleaseStatus, TimePeriod, Transformation, Unit,
 )
 from thoth.layer1.validation import validate_records
 from thoth.registry.spec import SourceSpec
@@ -28,7 +28,7 @@ UNITS = {
     "percent": ("Percent", "percent", "%"),
     "mm": ("Millimetres", "length", "mm"),
 }
-PROVISIONAL_PERIODS = {"2026-10"}  # assignment: Oct-2026 provisional at 3 Dec 2026; Sep-2026 final
+from thoth.canonical.constants import PROVISIONAL_PERIODS  # noqa: E402  (single-sourced; catalogue derives live values from releases)
 
 
 def _period(period_code: str) -> TimePeriod:
@@ -100,11 +100,11 @@ class IngestionService:
             p = _period(code); s.add(p); s.flush()
         return p
 
-    def _class_node(self, rec) -> None:
+    def _class_node(self, rec, system: str = "cpi_item") -> None:
         s = self.session
         code = rec["category_code"]
         if s.scalar(select(ClassificationNode).where(
-                ClassificationNode.system == "cpi_item",
+                ClassificationNode.system == system,
                 ClassificationNode.code == code)):
             return
         # Parent = nearest EXISTING ancestor in the CPI code hierarchy.
@@ -119,11 +119,11 @@ class IngestionService:
             for i in range(len(parts) - 1, 0, -1):
                 cand = ".".join(parts[:i])
                 if s.scalar(select(ClassificationNode).where(
-                        ClassificationNode.system == "cpi_item",
+                        ClassificationNode.system == system,
                         ClassificationNode.code == cand)):
                     parent = cand
                     break
-        s.add(ClassificationNode(system="cpi_item", system_version="2024",
+        s.add(ClassificationNode(system=system, system_version="2024",
                                  code=code, name=rec.get("category_name") or code,
                                  level=rec.get("category_level") or "division",
                                  parent_code=parent))
@@ -201,8 +201,8 @@ class IngestionService:
             self._geography(rec["geography_code"], rec.get("geography_name") or rec["geography_code"],
                             rec.get("geography_level") or "state")
             per = self._period_row(rec["period_code"])
-            if spec.dataset_code == "mospi_cpi":
-                self._class_node(rec)
+            if spec.classification_system and rec.get("category_code"):
+                self._class_node(rec, system=spec.classification_system)
             for mcode, value in (rec.get("measures") or {}).items():
                 ind = self._indicator(mcode)
                 if value is None:
@@ -214,6 +214,14 @@ class IngestionService:
                     unit_code=ind.unit_code, dimensions=rec.get("dimensions") or {},
                     quality_flags=rec.get("quality_flags") or [],
                     source_record_id=rec.get("source_record_id")))
+        s.add(Transformation(
+            name=f"ingest:{spec.dataset_code}", version=connector.version,
+            input_release_ids=[snap.snapshot_id], output_release_id=release.release_id,
+            parameters={"params": params or {}, "operator": operator,
+                        "source_url": result.source_url, "publish": publish},
+            assumptions=(f"raw snapshot sha256:{payload_hash[:16]}; "
+                         f"release_status={rel_status.value}; periods {periods[0] if periods else '?'}..{periods[-1] if periods else '?'}; "
+                         "no aggregation/interpolation applied")))
         run.status = "SUCCESS"
         run.ended_at = datetime.now(timezone.utc)
         s.commit()

@@ -65,6 +65,34 @@ def test_separate_graph_endpoints(client):
     assert uni["stats"]["edges"] >= ont["stats"]["edges"] + cau["stats"]["edges"] - 0  # unified ⊇ both (merged)
 
 
+def test_discover_and_refresh_endpoints(client):
+    r = client.get("/discover", params={"q": "inflation prices"})
+    assert r.status_code == 200
+    assert r.json()["datasets"][0]["dataset_code"] == "mospi_cpi"
+    r2 = client.get("/refresh-status")
+    codes = {d["dataset"] for d in r2.json()["datasets"]}
+    assert "mospi_cpi" in codes and "rbi_dbie_macro" in codes  # candidates evaluated, not hidden
+
+
+def test_releases_and_approval(client):
+    rels = client.get("/releases", params={"dataset_code": "mospi_cpi"}).json()["releases"]
+    assert rels
+    rid = rels[0]["release_id"]
+    r = client.post(f"/approve/{rid}", json={"decision": "approved", "reviewer": "tester"})
+    assert r.status_code == 200 and r.json()["state"] == "published"
+    bad = client.post("/approve/nope", json={"decision": "approved"})
+    assert bad.status_code == 404
+
+
+def test_token_guard_when_configured(client, monkeypatch):
+    monkeypatch.setenv("THOTH_API_TOKEN", "s3cret-test")
+    r = client.post("/ingest/mospi_cpi", json={"live": False})
+    assert r.status_code == 401
+    r2 = client.post("/ingest/mospi_cpi", json={"live": False},
+                     headers={"X-Thoth-Token": "s3cret-test"})
+    assert r2.status_code == 200
+
+
 def test_ask_returns_text_plus_separate_evidence(client):
     r = client.post("/ask", json={"question": "Inflation rate of India in 2025"})
     body = r.json()

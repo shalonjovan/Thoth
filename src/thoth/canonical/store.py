@@ -37,7 +37,7 @@ def published_release_ids(session: Session) -> list[str]:
     rows = session.scalars(
         select(DatasetRelease).where(
             DatasetRelease.state.in_(
-                [PublicationState.published, PublicationState.approved, PublicationState.staged]
+                [PublicationState.published, PublicationState.approved]
             )
         )
     ).all()
@@ -70,8 +70,8 @@ def latest_observations(session: Session, *, dataset_code: str | None = None) ->
     best: dict[tuple, Observation] = {}
     rank: dict[tuple, tuple] = {}
     for obs, rel in rows:
-        if rel.state == PublicationState.quarantined:
-            continue
+        if rel.state not in (PublicationState.published, PublicationState.approved):
+            continue  # staged/quarantined releases are not in the current view until approved
         key = (obs.indicator_id, obs.geography_id, obs.period_id, obs.category_code,
                tuple(sorted((obs.dimensions or {}).items())))
         r = (rel.publication_date or date.min, rel.release_status.value == "final")

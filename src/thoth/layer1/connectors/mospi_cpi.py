@@ -20,11 +20,10 @@ from pathlib import Path
 
 from .base import Connector, FetchResult, FetchStatus
 
-MONTHS = {m: i + 1 for i, m in enumerate(
-    ["January", "February", "March", "April", "May", "June",
-     "July", "August", "September", "October", "November", "December"])}
+from thoth.canonical.constants import MONTH_NAMES as _MN
+from thoth.canonical.geographies import BY_NAME as GEO_CODES
 
-GEO_CODES = {"All India": "ALL_INDIA", "Tamil Nadu": "TAMIL_NADU", "Maharashtra": "MAHARASHTRA"}
+MONTHS = {m: i + 1 for i, m in enumerate(_MN)}
 
 
 class _PartialLoad(Exception):
@@ -143,7 +142,11 @@ class MospiCpiConnector(Connector):
                 payload = b"\n".join(payloads)
                 source_url = f"cache:{self.cache_dir}"
             elif self.live:
-                slices = params.get("slices") or [(1, 3, 2025, 1)]  # caller supplies slices
+                slices = params.get("slices")
+                if not slices:
+                    return FetchResult(FetchStatus.SCHEMA_CHANGE,
+                                       errors=["live MoSPI fetch requires params['slices'] "
+                                               "(list of (state_code, sector_code, year, month_code))"])
                 raw_rows = []
                 for (st, sec, y, m) in slices:
                     raw_rows.extend(self._live_slice(spec, st, sec, y, m))

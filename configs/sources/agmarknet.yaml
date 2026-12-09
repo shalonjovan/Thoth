@@ -1,0 +1,20 @@
+spec_version: "1.0"
+source_code: agmarknet
+organisation: "Directorate of Marketing & Inspection / AGMARKNET"
+source_name: "AGMARKNET mandi prices and arrivals"
+url: ""
+access_method: download
+licence: "Verify AGMARKNET terms before redistribution"
+trust_status: unverified
+dataset_code: agmarknet_mandi
+dataset_title: "AGMARKNET mandi prices/arrivals (candidate)"
+description: "CANDIDATE complementary source (handbook §25-26). Endpoint UNVERIFIED: confirm the current file/API access, market coverage, commodity list and missingness characteristics, then set endpoint. Daily mandi prices must be aggregated to monthly explicitly (mean/median/modal) with coverage recorded — never silently (§8.3)."
+domain: agriculture_prices
+frequency: daily
+geography_level: market
+update_schedule: "daily where available (verify)"
+endpoint: ""
+method: FILE
+params: {}
+official: true
+validation: []

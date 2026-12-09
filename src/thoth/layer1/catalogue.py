@@ -30,7 +30,7 @@ def _filtered(session: Session, *, dataset_code, indicator_code, geography_code,
             Dataset.code == dataset_code,
             Indicator.code == indicator_code,
             Observation.geography_id == geography_code,
-            DatasetRelease.state != PublicationState.quarantined,
+            DatasetRelease.state.in_([PublicationState.published, PublicationState.approved]),
         )
         .order_by(DatasetRelease.publication_date.desc())
     )
@@ -70,6 +70,14 @@ def catalogue(session: Session) -> list[dict]:
                 .where(Observation.release_id.in_(rel_ids)).distinct()).all()]
         else:
             n_obs, pmin, pmax, geos, periods = 0, None, None, [], []
+        if rel_ids:
+            ind_ids = session.scalars(
+                select(Observation.indicator_id).where(
+                    Observation.release_id.in_(rel_ids)).distinct()).all()
+            ind_codes = sorted(i.code for i in session.scalars(
+                select(Indicator).where(Indicator.indicator_id.in_(ind_ids))).all())
+        else:
+            ind_codes = []
         out.append({
             "dataset_code": ds.code, "title": ds.title, "domain": ds.domain,
             "frequency": ds.frequency, "geography_level": ds.geography_level,
@@ -79,6 +87,7 @@ def catalogue(session: Session) -> list[dict]:
             "observations": n_obs,
             "coverage": {"periods": sorted(periods), "period_start": pmin, "period_end": pmax},
             "geographies": sorted(geos),
+            "indicators": ind_codes,
         })
     return out
 
@@ -122,13 +131,13 @@ def category_hierarchy(session: Session) -> list[dict]:
             for n in session.scalars(select(ClassificationNode)).all()]
 
 
-# Source release calendar for the loaded CPI data (assignment §2.4):
-# Oct-2026 was provisional at 3 Dec 2026 (due final 14 Dec 2026); Sep-2026 final.
-PERIOD_RELEASE_STATUS = {"2026-10": "provisional"}
-
-
-def period_release_status(period_code: str) -> str:
-    return PERIOD_RELEASE_STATUS.get(period_code, "final")
+def period_release_status(period_code: str, session: Session | None = None,
+                          dataset_code: str = "mospi_cpi") -> str:
+    # DB-derived when a session is given (see provisional_periods below);
+    # falls back to the single-sourced constant set otherwise.
+    from thoth.canonical.constants import PROVISIONAL_PERIODS
+    prov = provisional_periods(session, dataset_code) if session is not None else set(PROVISIONAL_PERIODS)
+    return "provisional" if period_code in prov else "final"
 
 
 def check_compatibility(a: dict, b: dict) -> dict:
@@ -144,3 +153,63 @@ def check_compatibility(a: dict, b: dict) -> dict:
     if a.get("unit") and b.get("unit") and a["unit"] != b["unit"]:
         issues.append(f"unit mismatch: {a['unit']} vs {b['unit']}")
     return {"compatible": not issues, "issues": issues}
+
+
+def dataset_indicators(session: Session, dataset_code: str) -> list[str]:
+    """Distinct indicator codes present for a dataset (latest releases)."""
+    rows = session.execute(
+        select(Indicator.code).distinct()
+        .join(Observation, Observation.indicator_id == Indicator.indicator_id)
+        .join(DatasetRelease, Observation.release_id == DatasetRelease.release_id)
+        .join(Dataset, DatasetRelease.dataset_id == Dataset.dataset_id)
+        .where(Dataset.code == dataset_code)).all()
+    return sorted(c for (c,) in rows)
+
+
+def _with_indicators(session: Session, cat: list[dict]) -> list[dict]:
+    for c in cat:
+        c["indicators"] = dataset_indicators(session, c["dataset_code"])
+    return cat
+
+
+def discover_datasets(session: Session, query: str = "", *,
+                      domain: str | None = None, geography: str | None = None,
+                      period: str | None = None) -> list[dict]:
+    """Dataset Discovery Service (§9.9): rank catalogue datasets for a topic
+    query by keyword/domain/coverage match. Deterministic, no LLM."""
+    cat = catalogue(session)  # already carries indicators
+    terms = [w for w in (query or "").lower().replace("-", " ").split() if len(w) > 2]
+    scored = []
+    for c in cat:
+        hay = f"{c['dataset_code']} {c['title']} {c['domain']} {c['description'] if 'description' in c else ''}".lower()
+        score = sum(2 for t in terms if t in hay) + sum(1 for t in terms if t in c["dataset_code"])
+        if domain and c["domain"] == domain:
+            score += 5
+        if geography and geography in (c.get("geographies") or []):
+            score += 5
+        if period and c["coverage"].get("period_start") and c["coverage"]["period_start"] <= period <= (c["coverage"].get("period_end") or ""):
+            score += 3
+        if score > 0 or not terms:
+            scored.append({**c, "match_score": score})
+    return sorted(scored, key=lambda c: -c["match_score"])
+
+
+def provisional_periods(session: Session | None = None, dataset_code: str = "mospi_cpi") -> set[str]:
+    """Provisional periods derived from releases: a release flagged
+    provisional applies to its final reference period (the newest month it
+    published). Falls back to the single-sourced constant offline."""
+    from thoth.canonical.constants import PROVISIONAL_PERIODS
+    if session is None:
+        return set(PROVISIONAL_PERIODS)
+    from thoth.canonical.models import ReleaseStatus
+    rows = session.scalars(
+        select(DatasetRelease)
+        .join(Dataset, DatasetRelease.dataset_id == Dataset.dataset_id)
+        .where(Dataset.code == dataset_code,
+               DatasetRelease.release_status == ReleaseStatus.provisional)).all()
+    out = set()
+    for r in rows:
+        if r.reference_period_end:
+            out.add(r.reference_period_end.strftime("%Y-%m"))
+    return out or set(PROVISIONAL_PERIODS)
+

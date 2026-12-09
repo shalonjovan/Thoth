@@ -47,7 +47,7 @@ def test_catalogue_and_series(session):
 def test_reingest_is_idempotent_no_new_release(session):
     before = {c["dataset_code"]: c["observations"] for c in catalogue(session)}
     results = ingest_all(session)
-    assert all(r["status"] == "NO_NEW_RELEASE" for r in results)
+    assert all(r["status"] in ("NO_NEW_RELEASE", "SKIPPED_UNVERIFIED_ENDPOINT") for r in results)
     after = {c["dataset_code"]: c["observations"] for c in catalogue(session)}
     assert before == after
 

@@ -39,9 +39,13 @@ def bootstrap():
     try:
         if not catalogue_fn(session):
             from thoth.layer1.cli import ingest_all
-            from thoth.layer2.graph.demo import build_demo_graph
             ingest_all(session)
-            build_demo_graph(session)
+        if latest_version(session) is None:
+            try:
+                from thoth.layer2.graph.demo import build_demo_graph
+                build_demo_graph(session)
+            except Exception as e:  # graph build must never block the API
+                print(f"[thoth] demo graph build skipped: {e}")
     finally:
         session.close()
 
@@ -53,6 +57,16 @@ class AskRequest(BaseModel):
 
 class IngestRequest(BaseModel):
     live: bool = False
+    publish: bool = True
+
+
+def _require_token(x_thoth_token: str | None):
+    """Optional write-token guard: active only when THOTH_API_TOKEN is set.
+    Local/demo deployments without the env var stay open (documented)."""
+    expected = os.environ.get("THOTH_API_TOKEN")
+    if expected and x_thoth_token != expected:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=401, detail="valid X-Thoth-Token header required")
 
 
 @app.on_event("startup")
@@ -90,22 +104,132 @@ def dataset_ep(dataset_code: str):
 
 @app.post("/ingest/{dataset_code}")
 def ingest_ep(dataset_code: str, body: IngestRequest | None = None,
-              x_thoth_user: str | None = Header(default=None)):
+              x_thoth_user: str | None = Header(default=None),
+              x_thoth_token: str | None = Header(default=None)):
+    _require_token(x_thoth_token)
     bootstrap()
     s = get_factory()()
     try:
-        from thoth.layer1.cli import _specs, ingest_all
-        from thoth.layer1.connectors.manual_csv import ManualCsvConnector
-        from thoth.layer1.connectors.mospi_cpi import MospiCpiConnector
+        from thoth.layer1.cli import _specs
+        from thoth.layer1.connectors.factory import make_connector
         from thoth.layer1.ingestion import IngestionService
+        from thoth.layer1.refresh import slices_until
+        from datetime import date as _date
         specs = _specs()
         if dataset_code not in specs:
             return JSONResponse(status_code=404, content={"error": f"unknown dataset {dataset_code}"})
+        spec = specs[dataset_code]
+        if not spec.endpoint:
+            return JSONResponse(status_code=400, content={
+                "error": f"dataset {dataset_code} has no verified endpoint configured",
+                "status": "SKIPPED_UNVERIFIED_ENDPOINT"})
         svc = IngestionService(s, raw_dir="data/raw")
-        conn = MospiCpiConnector(live=bool(body and body.live)) if dataset_code == "mospi_cpi" else ManualCsvConnector()
-        run = svc.run(specs[dataset_code], conn, operator=x_thoth_user or "api")
+        conn = make_connector(spec, live=bool(body and body.live))
+        params = {"slices": slices_until(_date.today())} if spec.access_method == "api" and body and body.live else {}
+        run = svc.run(spec, conn, params=params, operator=x_thoth_user or "api",
+                      publish=body.publish if body else True)
         return {"dataset": dataset_code, "status": run.status, "fetched": run.fetched,
                 "accepted": run.accepted, "rejected": run.rejected, "errors": run.errors[:10]}
+    finally:
+        s.close()
+
+
+@app.get("/discover")
+def discover_ep(q: str = "", domain: str | None = None, geography: str | None = None,
+                period: str | None = None):
+    """Dataset Discovery Service (§9.9): rank catalogue datasets for a query."""
+    bootstrap()
+    s = get_factory()()
+    try:
+        from thoth.layer1.catalogue import discover_datasets
+        return {"query": q, "datasets": discover_datasets(
+            s, q, domain=domain, geography=geography, period=period)}
+    finally:
+        s.close()
+
+
+@app.get("/refresh-status")
+def refresh_status_ep():
+    bootstrap()
+    s = get_factory()()
+    try:
+        from thoth.layer1.cli import _specs
+        from thoth.layer1.refresh import RefreshService
+        svc = RefreshService(s)
+        return {"datasets": [svc.evaluate(c) for c in _specs()]}
+    finally:
+        s.close()
+
+
+class RefreshRequest(BaseModel):
+    force: bool = False
+    live: bool = False
+
+
+@app.post("/refresh/{dataset_code}")
+def refresh_ep(dataset_code: str, body: RefreshRequest | None = None,
+               x_thoth_token: str | None = Header(default=None)):
+    _require_token(x_thoth_token)
+    bootstrap()
+    s = get_factory()()
+    try:
+        from thoth.layer1.refresh import RefreshService
+        ev = RefreshService(s).evaluate(dataset_code)
+        if not ev["due"] and not (body and body.force):
+            return {"dataset": dataset_code, "status": "NOT_DUE", "evaluation": ev}
+        r = ingest_ep(dataset_code, IngestRequest(live=bool(body and body.live)))
+        return {"dataset": dataset_code, "status": "REFRESHED", "evaluation": ev, "ingest": r}
+    finally:
+        s.close()
+
+
+@app.get("/releases")
+def releases_ep(dataset_code: str | None = None):
+    bootstrap()
+    s = get_factory()()
+    try:
+        from sqlalchemy import select as _sel
+        from thoth.canonical.models import Dataset, DatasetRelease
+        q = _sel(DatasetRelease)
+        if dataset_code:
+            q = q.join(Dataset, DatasetRelease.dataset_id == Dataset.dataset_id).where(Dataset.code == dataset_code)
+        rows = s.scalars(q.order_by(DatasetRelease.publication_date.desc())).all()
+        return {"releases": [{"release_id": r.release_id, "dataset_id": r.dataset_id,
+                              "source_release_id": r.source_release_id,
+                              "status": r.release_status.value, "state": r.state.value,
+                              "period_start": str(r.reference_period_start),
+                              "period_end": str(r.reference_period_end)} for r in rows]}
+    finally:
+        s.close()
+
+
+class ApproveRequest(BaseModel):
+    decision: str  # approved | rejected | needs_review
+    reviewer: str = "api"
+    comments: str = ""
+
+
+@app.post("/approve/{release_id}")
+def approve_ep(release_id: str, body: ApproveRequest,
+               x_thoth_token: str | None = Header(default=None)):
+    """Human approval workflow (§11/§8 Approval): approve -> published,
+    reject/needs_review -> quarantined (excluded from latest view)."""
+    _require_token(x_thoth_token)
+    bootstrap()
+    s = get_factory()()
+    try:
+        from thoth.canonical.models import Approval, DatasetRelease, PublicationState
+        rel = s.get(DatasetRelease, release_id)
+        if rel is None:
+            return JSONResponse(status_code=404, content={"error": f"unknown release {release_id}"})
+        if body.decision not in ("approved", "rejected", "needs_review"):
+            return JSONResponse(status_code=400, content={"error": "decision must be approved|rejected|needs_review"})
+        s.add(Approval(entity_kind="release", entity_id=release_id, reviewer=body.reviewer,
+                       decision=body.decision, comments=body.comments))
+        rel.state = (PublicationState.published if body.decision == "approved"
+                     else PublicationState.quarantined)
+        s.commit()
+        return {"release_id": release_id, "decision": body.decision, "state": rel.state.value}
     finally:
         s.close()
 

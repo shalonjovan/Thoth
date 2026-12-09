@@ -20,6 +20,9 @@ pagination: {param: page, page_size: 100, total_pages_key: "meta_data.totalPages
 rate_limit_per_sec: 2.0
 retries: 3
 official: true
+required_measures: [CPI_INDEX, CPI_INFLATION_YOY]
+classification_system: cpi_item
+refresh_cadence_days: 30
 validation:
   - {name: index_present, kind: required, params: {field: index_value}}
   - {name: inflation_range, kind: range, params: {field: inflation, min: -90, max: 1000}}

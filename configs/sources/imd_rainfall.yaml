@@ -1,0 +1,20 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "India Meteorological Department (IMD)"
+source_name: "IMD rainfall products"
+url: ""
+access_method: download
+licence: "Verify IMD product terms before redistribution"
+trust_status: unverified
+dataset_code: imd_rainfall
+dataset_title: "IMD rainfall (official product TBD)"
+description: "CANDIDATE complementary source (handbook §25-26). Product UNVERIFIED: choose a specific IMD rainfall product, confirm its spatial resolution (grid/station/district), format and licence, then set endpoint. Grid data does NOT auto-map to districts — any spatial aggregation must record method/weights (§8.4). The demo rainfall series in this repo is a labelled synthetic fixture, NOT this dataset."
+domain: weather
+frequency: daily
+geography_level: grid
+update_schedule: "per selected product (verify)"
+endpoint: ""
+method: FILE
+params: {}
+official: true
+validation: []

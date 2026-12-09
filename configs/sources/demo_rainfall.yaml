@@ -17,6 +17,7 @@ endpoint: "configs/datasets/demo_rainfall_monthly.csv"
 method: FILE
 params: {}
 official: false
+required_measures: [RAINFALL_MM]
 validation:
   - {name: rainfall_present, kind: required, params: {field: rainfall_mm}}
   - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 1500}}

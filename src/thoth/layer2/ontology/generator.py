@@ -98,7 +98,9 @@ class OntologyBuilder:
                 add_rel(OntologyRelation(source_id=gc, target_id=pc, relation_type="PART_OF"))
 
         # Classification hierarchy (CPI item hierarchy in the full API; division level in fixtures)
-        nodes = session.scalars(select(ClassificationNode)).all() if dataset_code == "mospi_cpi" else []
+        # Classification nodes are loaded catalogue-wide (CPI hierarchy);
+        # non-CPI datasets simply find no matching codes.
+        nodes = session.scalars(select(ClassificationNode)).all()
         seen_codes = sorted({o.category_code for o in obs if o.category_code})
         node_by_code = {n.code: n for n in nodes}
         for code in seen_codes:

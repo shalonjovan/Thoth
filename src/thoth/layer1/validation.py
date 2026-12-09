@@ -20,7 +20,7 @@ def _num(rec, measure):
 
 def validate_records(records: list[dict], spec) -> ValidationReport:
     rep = ValidationReport(passed=True)
-    required_measures = {"CPI_INDEX", "CPI_INFLATION_YOY"} if spec.dataset_code == "mospi_cpi" else None
+    required_measures = set(getattr(spec, "required_measures", []) or []) or None
     grain: set[tuple] = set()
     for r in records:
         errs: list[str] = []
@@ -29,7 +29,7 @@ def validate_records(records: list[dict], spec) -> ValidationReport:
         measures = r.get("measures") or {}
         if required_measures and not required_measures <= set(measures):
             errs.append(f"missing measures {required_measures - set(measures)}: {r.get('source_record_id')}")
-        if spec.dataset_code == "mospi_cpi":
+        if "CPI_INDEX" in measures or "CPI_INFLATION_YOY" in measures:
             idx, infl = _num(r, "CPI_INDEX"), _num(r, "CPI_INFLATION_YOY")
             if idx is not None and not (0 < idx < 1000):
                 errs.append(f"CPI index out of range ({idx}): {r['source_record_id']}")
