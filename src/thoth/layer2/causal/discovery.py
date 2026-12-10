@@ -27,7 +27,9 @@ from thoth.layer1.catalogue import check_compatibility
 from thoth.layer2.causal.models import (
     CausalEffect, EvidenceAssessment, RelationshipArtifact,
 )
-from thoth.layer2.causal.stats import bh_fdr, granger, log_changes, ols_effect, pc_skeleton, pearson, stationarity_report
+from thoth.layer2.causal.stats import (bh_fdr, did_estimate, granger, iv_estimate,
+                                     log_changes, ols_effect, pc_orient, pc_skeleton,
+                                     pearson, stationarity_report)
 
 Q_THRESHOLD = 0.10
 STRONG_IDENTIFICATION = {"iv", "did", "rct_like"}
@@ -104,11 +106,16 @@ def discover(series_map: dict[str, AlignedSeries], *,
     pc_info: dict = {"edges": [], "method": "pc_stable_skeleton_fisherz", "alpha": 0.05,
                      "note": "sensitivity only — skeleton adjacency never creates or removes artifacts by itself"}
     pc_adjacent: set[tuple] = set()
+    pc_directed_pairs: set[tuple] = set()
     if 3 <= len(names) <= 16:
         try:
             mat = np.column_stack([trans[n] for n in names])
             pc_edges, _seps = pc_skeleton(mat, alpha=0.05, max_level=3, max_cond=3)
             pc_info["edges"] = [[names[i], names[j]] for i, j in pc_edges]
+            _dir, _und = pc_orient(pc_edges, _seps, len(names))
+            pc_info["directed"] = [[names[i], names[j]] for i, j in _dir]
+            pc_info["undirected"] = [[names[i], names[j]] for i, j in _und]
+            pc_directed_pairs = {(names[i], names[j]) for i, j in _dir}
             pc_adjacent = {(names[i], names[j]) for i, j in pc_edges} | {(names[j], names[i]) for i, j in pc_edges}
         except Exception as _e:  # sensitivity must never break the primary pipeline
             pc_info["error"] = str(_e)
@@ -195,7 +202,8 @@ def discover(series_map: dict[str, AlignedSeries], *,
         lag2_q = bh_fdr([p2])[0] if False else p2  # raw p recorded; primary decision uses lag-1 q
         stab = _split_half_sign_stable(trans[a], trans[b], lag=1)
         ev.robustness_detail = {"split_half": stab, "lag2_pvalue": p2,
-                                "pc_skeleton_adjacent": (a, b) in pc_adjacent}
+                                "pc_skeleton_adjacent": (a, b) in pc_adjacent,
+                                "pc_directed": (a, b) in pc_directed_pairs}
         if discusses and stab.get("stable"):
             ev.robustness = "stable"
         elif discusses:
@@ -224,9 +232,32 @@ def discover(series_map: dict[str, AlignedSeries], *,
         ev.confounders = "not_assessed" if not (conf_candidates or med_candidates) else "unresolved"
 
         # effect estimation only under recorded identification (§14.5C)
-        id_strategy = ident.get((a, b))
+        _id_raw = ident.get((a, b))
+        id_strategy = _id_raw.get("method") if isinstance(_id_raw, dict) else _id_raw
         effect = CausalEffect()
-        if id_strategy:
+        if isinstance(_id_raw, dict) and _id_raw.get("method") == "did" and _id_raw.get("control"):
+            _ctrl = _id_raw["control"]
+            if _ctrl in aligned and a in aligned:
+                _r = did_estimate(aligned[a], aligned[_ctrl], int(_id_raw.get("pre_end_idx", 11)))
+                if _r.get("estimated"):
+                    effect = CausalEffect(estimated=True, method=_r["method"], identification="did",
+                                          estimate=_r["estimate"], ci_low=_r.get("ci_low"),
+                                          ci_high=_r.get("ci_high"), diagnostics=_r.get("diagnostics") or {},
+                                          reason="DiD under recorded identification (treated vs control series)")
+                    if conf_candidates:
+                        ev.confounders = "assessed_adjusted"
+        elif isinstance(_id_raw, dict) and _id_raw.get("method") == "iv" and _id_raw.get("instrument"):
+            _inst = _id_raw["instrument"]
+            if _inst in trans and _inst not in (a, b):
+                _r = iv_estimate(trans[b][1:], trans[a][:-1], trans[_inst][:-1])
+                if _r.get("estimated"):
+                    effect = CausalEffect(estimated=True, method=_r["method"], identification="iv",
+                                          estimate=_r["estimate"], ci_low=_r.get("ci_low"),
+                                          ci_high=_r.get("ci_high"), diagnostics=_r.get("diagnostics") or {},
+                                          reason=f"IV/2SLS with instrument {_inst} under recorded identification")
+                    if conf_candidates:
+                        ev.confounders = "assessed_adjusted"
+        elif id_strategy:
             # lagged-x regression on log-changes with optional controls (confounder candidates)
             yv, xv = trans[b][1:], trans[a][:-1]
             X = np.column_stack([np.ones(len(yv)), xv] + [trans[z][:-1] for z in conf_candidates])

@@ -302,3 +302,104 @@ def pc_skeleton(data: np.ndarray, *, alpha: float = 0.05, max_level: int = 3,
             break
     edges = sorted((x, y) for x in range(p) for y in adj[x] if y > x)
     return edges, sepsets
+
+
+# --- PC orientation: v-structures + Meek rules (sensitivity structure) ---
+def pc_orient(edges, sepsets, p: int):
+    """Orient a PC skeleton. edges: [(i,j)]; sepsets: {(i,j): tuple}.
+    Returns (directed, undirected) as sorted index-pair lists.
+    v-structure: unshielded triple x-z-y with z not in sepset(x,y) -> x->z<-y.
+    Meek R1/R2 applied to closure (simplified, documented)."""
+    adj = {i: set() for i in range(p)}
+    for a, b in edges:
+        adj[a].add(b); adj[b].add(a)
+    directed: set[tuple[int, int]] = set()
+    def _sep(x, y):
+        return sepsets.get((x, y), sepsets.get((y, x), ()))
+    # v-structures
+    for z in range(p):
+        nbrs = sorted(adj[z])
+        for ii in range(len(nbrs)):
+            for jj in range(ii + 1, len(nbrs)):
+                x, y = nbrs[ii], nbrs[jj]
+                if y in adj[x]:
+                    continue  # shielded
+                if z not in _sep(x, y):
+                    directed.add((x, z)); directed.add((y, z))
+    # Meek R1: a->b, b-c, a not adj c  => b->c ; R2: a->b->c, a-c => a->c
+    changed = True
+    while changed:
+        changed = False
+        undirected = {(a, b) for a, b in edges if (a, b) not in directed and (b, a) not in directed}
+        for (a, b) in list(directed):
+            for (u, v) in list(undirected):
+                if u == b and v not in adj[a] and a != v:
+                    directed.add((b, v)); changed = True
+                elif v == b and u not in adj[a] and a != u:
+                    directed.add((b, u)); changed = True
+        for (a, b) in list(directed):
+            for (b2, c) in list(directed):
+                if b2 != b:
+                    continue
+                if c in adj[a] and (a, c) not in directed and (c, a) not in directed:
+                    directed.add((a, c)); changed = True
+    undirected_final = sorted((a, b) for a, b in edges
+                                if (a, b) not in directed and (b, a) not in directed)
+    return sorted(directed), undirected_final
+
+
+# --- effect estimators: DiD (2x2 pooled OLS) and IV/2SLS ---
+def did_estimate(treated_levels, control_levels, pre_end_idx: int):
+    """Difference-in-differences on log levels, pooled OLS outcome model.
+    Indices 0..pre_end_idx = pre, rest = post. Returns effect + CI + diagnostics."""
+    y_t = np.log(np.asarray(treated_levels, float))
+    y_c = np.log(np.asarray(control_levels, float))
+    n_t, n_c = len(y_t), len(y_c)
+    if pre_end_idx < 1 or n_t <= pre_end_idx + 1 or n_c <= pre_end_idx + 1:
+        return {"estimated": False, "reason": "insufficient pre/post periods for DiD"}
+    # pooled rows: [const, treat, post, treat*post]
+    rows, y = [], []
+    for i, v in enumerate(y_c):
+        rows.append([1, 0, 1 if i > pre_end_idx else 0, 0]); y.append(v)
+    for i, v in enumerate(y_t):
+        post = 1 if i > pre_end_idx else 0
+        rows.append([1, 1, post, post]); y.append(v)
+    res = ols_effect(np.array(y), np.array(rows, float), ["const", "treat", "post", "treat_post"])
+    eff = res["treat_post"]
+    return {"estimated": True, "method": "did_2x2_ols_log_levels", "estimate": eff["coef"],
+            "ci_low": eff.get("ci_low"), "ci_high": eff.get("ci_high"), "se": eff.get("se"),
+            "diagnostics": {"n_treat": n_t, "n_control": n_c, "pre_end_idx": pre_end_idx}}
+
+
+def iv_estimate(y, x_endog, z_instrument):
+    """Single-instrument 2SLS: y ~ x (instrumented by z), with intercept.
+    Returns estimate/CI + first-stage F diagnostic."""
+    y = np.asarray(y, float); x = np.asarray(x_endog, float); z = np.asarray(z_instrument, float)
+    n = len(y)
+    if n < 10 or np.std(z) == 0 or np.std(x) == 0:
+        return {"estimated": False, "reason": "insufficient variation for IV"}
+    Z = np.column_stack([np.ones(n), z])
+    beta_first, *_ = np.linalg.lstsq(Z, x, rcond=None)
+    resid_fs = x - Z @ beta_first
+    dof = max(n - 2, 1)
+    s2 = float(resid_fs @ resid_fs) / dof
+    try:
+        cov = s2 * np.linalg.inv(Z.T @ Z)
+        se_first = math.sqrt(max(cov[1, 1], 0.0))
+    except np.linalg.LinAlgError:
+        return {"estimated": False, "reason": "singular first stage"}
+    F = float((beta_first[1] / se_first) ** 2) if se_first else 0.0
+    x_hat = Z @ beta_first
+    X2 = np.column_stack([np.ones(n), x_hat])
+    beta2, *_ = np.linalg.lstsq(X2, y, rcond=None)
+    resid = y - np.column_stack([np.ones(n), x]) @ beta2
+    s2_2 = float(resid @ resid) / max(n - 2, 1)
+    try:
+        cov2 = s2_2 * np.linalg.inv(X2.T @ X2)
+        se2 = math.sqrt(max(cov2[1, 1], 0.0))
+    except np.linalg.LinAlgError:
+        return {"estimated": False, "reason": "singular second stage"}
+    est = float(beta2[1])
+    return {"estimated": True, "method": "iv_2sls_single_instrument", "estimate": est,
+            "ci_low": est - 2 * se2, "ci_high": est + 2 * se2, "se": se2,
+            "diagnostics": {"first_stage_F": F, "first_stage_coef": float(beta2[1] * 0 + beta_first[1])}}

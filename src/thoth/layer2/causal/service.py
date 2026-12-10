@@ -28,7 +28,7 @@ def latest_artifacts(session: Session) -> list[RelationshipArtifact]:
     return [RelationshipArtifact(**a) for a in row.payload.get("artifacts", [])]
 
 
-def build_screening_series(session: Session):
+def build_screening_series(session: Session, geography: str = "ALL_INDIA"):
     """Screening population for Component B (catalogue-driven):
     GEN + all CPI divisions (index levels) from the primary prices
     dataset, plus ONE mechanism-based complementary series (rainfall
@@ -54,10 +54,10 @@ def build_screening_series(session: Session):
 
     def _fetch(dataset, indicator, category):
         rows = cat_series(session, dataset_code=dataset, indicator_code=indicator,
-                          geography_code="ALL_INDIA", category_code=category, sector="Combined")
+                          geography_code=geography, category_code=category, sector="Combined")
         if not rows:
             rows = cat_series(session, dataset_code=dataset, indicator_code=indicator,
-                              geography_code="ALL_INDIA", category_code=category)
+                              geography_code=geography, category_code=category)
         return [r["period_code"] for r in rows], [r["value"] for r in rows]
 
     smap, meta = {}, {}
@@ -76,7 +76,7 @@ def build_screening_series(session: Session):
         rain_ind = next((i for i in (c.get("indicators") or []) if "RAINFALL" in i), None)
         if not rain_ind:
             continue
-        cats = dataset_categories(session, c["dataset_code"], rain_ind, "ALL_INDIA")
+        cats = dataset_categories(session, c["dataset_code"], rain_ind, geography)
         periods, values = _fetch(c["dataset_code"], rain_ind, cats[0] if cats else "TOTAL")
         if len(values) >= 12:
             name = f"{rain_ind}:{cats[0] if cats else 'TOTAL'}"
@@ -91,4 +91,4 @@ def build_screening_series(session: Session):
     rain_var = next((k for k in smap if k.startswith("RAINFALL")), None)
     if rain_var and food_var in smap:
         expert[(rain_var, food_var)] = "plausible"
-    return smap, expert, "ALL_INDIA", meta
+    return smap, expert, geography, meta

@@ -111,17 +111,33 @@ class SemanticOrchestrator:
         trace = list(state.get("trace") or [])
         t0 = time.time()
         try:
-            smap, expert, geo, meta = build_screening_series(session)
-            if len(smap) < 2:
-                trace.append({"step": "causal", "ok": False, "ms": round((time.time() - t0) * 1000),
-                              "detail": "insufficient series for screening"})
-                return {"causal_result": None, "trace": trace}
             focus = state.get("dataset_code") if state.get("mode") == "incremental" else None
             from thoth.layer2.causal.service import latest_artifacts as _prior_arts
             _prior = _prior_arts(session) if focus else []
-            result = run_and_persist(session, smap, expert_constraints=expert, geography=geo)
+            # multi-geography screening: every geography with a long enough
+            # GEN series gets its own causal run (edges carry geography scope)
+            merged_arts, merged_rej, runs, meta_all = [], [], [], {}
+            primary_result = None
+            for geo in ("ALL_INDIA", "TAMIL_NADU", "MAHARASHTRA"):
+                smap, expert, g, meta = build_screening_series(session, geography=geo)
+                meta_all.update(meta)
+                if len(smap) < 2:
+                    continue
+                r = run_and_persist(session, smap, expert_constraints=expert, geography=geo)
+                runs.append({"geography": geo, "run_id": r["run_id"],
+                             "artifacts": len(r["artifacts"]), "rejected": len(r["rejected"])})
+                merged_arts.extend(r["artifacts"])
+                merged_rej.extend(r["rejected"])
+                if geo == "ALL_INDIA":
+                    primary_result = r
+            if primary_result is None:
+                trace.append({"step": "causal", "ok": False, "ms": round((time.time() - t0) * 1000),
+                              "detail": "insufficient series for screening in any geography"})
+                return {"causal_result": None, "trace": trace}
+            result = {**primary_result, "artifacts": merged_arts, "rejected": merged_rej,
+                      "runs": runs}
             if focus:
-                focus_vars = {v for v, ds in meta.items() if ds == focus}
+                focus_vars = {v for v, ds in meta_all.items() if ds == focus}
                 arts = []
                 for a in result["artifacts"]:
                     src = a.source.replace("cpt:variable:", "")
@@ -131,11 +147,12 @@ class SemanticOrchestrator:
                 result = {**result, "artifacts": arts,
                           "note": f"incremental: filtered to pairs involving {focus} ({sorted(focus_vars)})"}
             trace.append({"step": "causal", "ok": True, "ms": round((time.time() - t0) * 1000),
-                          "detail": {"run_id": result["run_id"], "artifacts": len(result["artifacts"]),
+                          "detail": {"run_id": result["run_id"], "geographies": [r["geography"] for r in runs],
+                                     "artifacts": len(result["artifacts"]),
                                      "rejected": len(result["rejected"]),
                                      "compatible": result["diagnostics"].get("compatible")}})
             return {"causal_result": result, "trace": trace, "_prior_causal": _prior,
-                    "_focus_vars": [v for v, ds in meta.items() if ds == focus] if focus else []}
+                    "_focus_vars": [v for v, ds in meta_all.items() if ds == focus] if focus else []}
         except Exception as e:
             trace.append({"step": "causal", "ok": False, "ms": round((time.time() - t0) * 1000),
                           "error": str(e)[:300]})

@@ -145,6 +145,10 @@ class OntologyBuilder:
             if g and g.parent_code:
                 pc = _cid("geography", g.parent_code)
                 add_concept(Concept(concept_id=pc, kind="geography", label=g.parent_code))
+                # parent geographies (e.g. ALL_INDIA for state-only datasets)
+                # map to the same column even without direct observations
+                add_mapping(ConceptMapping(concept_id=pc, table="observation", column="geography_id",
+                                           note=f"parent geography '{g.parent_code}'"))
                 add_rel(OntologyRelation(source_id=gc, target_id=pc, relation_type="PART_OF"))
 
         # Classification hierarchy (CPI item hierarchy in the full API; division level in fixtures)

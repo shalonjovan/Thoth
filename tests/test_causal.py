@@ -121,3 +121,52 @@ def test_edge_properties_carry_units():
     res = discover(smap, expert_constraints={("a", "b"): "plausible"})
     for art in res["artifacts"] + res["rejected"]:
         assert "source_unit" in art.properties and "target_unit" in art.properties
+
+
+def test_pc_orientation_collider():
+    from thoth.layer2.causal.stats import pc_orient, pc_skeleton
+    import numpy as _np
+    rng = _np.random.default_rng(11)
+    n = 400
+    x = rng.normal(0, 1, n); y = rng.normal(0, 1, n); z = 0.8 * x + 0.8 * y + rng.normal(0, 0.5, n)
+    edges, seps = pc_skeleton(_np.column_stack([x, y, z]))
+    directed, undirected = pc_orient(edges, seps, 3)
+    assert (0, 2) in directed and (1, 2) in directed  # x->z<-y
+    assert undirected == []
+
+
+def test_did_and_iv_estimators_recover_effects():
+    import numpy as _np
+    from thoth.layer2.causal.stats import did_estimate, iv_estimate
+    rng = _np.random.default_rng(5)
+    pre_t = 100 + rng.normal(0, 2, 20)
+    post_t = 100 * _np.exp(0.30) + rng.normal(0, 2, 20)
+    pre_c = 100 + rng.normal(0, 2, 20)
+    post_c = 100 * _np.exp(0.05) + rng.normal(0, 2, 20)  # common shock +0.05 for both
+    did = did_estimate(_np.concatenate([pre_t, post_t]), _np.concatenate([pre_c, post_c]), 19)
+    assert did["estimated"] and abs(did["estimate"] - 0.25) < 0.08  # 0.30 treated jump - 0.05 common shock
+    z = rng.normal(0, 1, 200); x = 2 * z + rng.normal(0, 0.5, 200); y = 3 * x + rng.normal(0, 1, 200)
+    iv = iv_estimate(y, x, z)
+    assert iv["estimated"] and abs(iv["estimate"] - 3.0) < 0.25
+    assert iv["diagnostics"]["first_stage_F"] > 10
+
+
+def test_discovery_did_identification_produces_estimate():
+    import numpy as _np
+    rng = _np.random.default_rng(9)
+    n = 24
+    treated = _np.cumprod(1 + rng.normal(0.01, 0.015, n)) * 100
+    treated[16:] *= float(_np.exp(0.25))
+    control = _np.cumprod(1 + rng.normal(0.01, 0.015, n)) * 100
+    driver = _np.cumprod(1 + rng.normal(0.008, 0.02, n)) * 100
+    smap = {
+        "treated_var": AlignedSeries("treated_var", PERIODS, treated.tolist(), _desc()),
+        "driver": AlignedSeries("driver", PERIODS, driver.tolist(), _desc()),
+        "control_var": AlignedSeries("control_var", PERIODS, control.tolist(), _desc()),
+    }
+    res = discover(smap, identification={("treated_var", "driver"):
+                                          {"method": "did", "control": "control_var", "pre_end_idx": 15}})
+    ests = [a for a in res["artifacts"]
+            if a.source == "cpt:variable:treated_var" and a.target == "cpt:variable:driver"]
+    assert ests and ests[0].evidence_assessment.causal_effect.estimated
+    assert ests[0].evidence_assessment.causal_effect.identification == "did"
