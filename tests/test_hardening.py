@@ -76,7 +76,7 @@ def test_staged_release_invisible_until_approved():
 
 
 def test_download_connector_empty_endpoint_honest():
-    res = DownloadCsvConnector().fetch(_spec("imd_rainfall"))
+    res = DownloadCsvConnector().fetch(_spec("agmarknet_mandi"))  # endpoint="" candidate
     assert res.status == FetchStatus.SCHEMA_CHANGE
     assert "no endpoint" in res.errors[0]
 
@@ -85,7 +85,7 @@ def test_download_connector_parses_csv():
     csv_bytes = (b"period_code,geography_code,geography_name,category_code,sector,RAINFALL_MM\n"
                  b"2026-10,ALL_INDIA,All India,TOTAL,,123.4\n")
     conn = DownloadCsvConnector(http_get=lambda url: csv_bytes, sleep=lambda *_: None)
-    spec = _spec("imd_rainfall")
+    spec = _spec("agmarknet_mandi")
     spec.endpoint = "https://example.invalid/rainfall.csv"  # test-only override
     res = conn.fetch(spec)
     assert res.status == FetchStatus.SUCCESS
