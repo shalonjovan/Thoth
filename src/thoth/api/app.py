@@ -78,6 +78,44 @@ def _startup():
     bootstrap()
 
 
+import time as _time
+
+_rate_buckets: dict[str, list[float]] = {}
+_PUBLIC_PATHS = {"/health", "/health/live", "/ready", "/"}
+
+
+@app.middleware("http")
+async def _security_middleware(request, call_next):
+    """Token auth (when THOTH_API_TOKEN set), per-IP rate limiting, headers.
+    Reads fresh env each request so config applies without restart of
+    the module cache in tests; production sets env at deploy time."""
+    path = request.url.path
+    token = os.environ.get("THOTH_API_TOKEN", "")
+    if token and path not in _PUBLIC_PATHS and not path.startswith("/static/"):
+        if request.headers.get("x-thoth-token") != token:
+            return JSONResponse(status_code=401, content={"error": "authentication required"})
+    # rate limit (in-process token bucket; multi-worker deployments should
+    # move this to the gateway/redis — documented limitation)
+    if path not in ("/health/live", "/ready"):
+        try:
+            limit = int(os.environ.get("THOTH_RATE_LIMIT_PER_MINUTE", "120") or 120)
+        except ValueError:
+            limit = 120
+        now = _time.time()
+        bucket = [ts for ts in _rate_buckets.get(request.client.host if request.client else "?", [])
+                  if now - ts < 60]
+        key = request.client.host if request.client else "?"
+        if len(bucket) >= limit:
+            return JSONResponse(status_code=429, content={"error": "rate limit exceeded"})
+        bucket.append(now)
+        _rate_buckets[key] = bucket
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "thoth"}

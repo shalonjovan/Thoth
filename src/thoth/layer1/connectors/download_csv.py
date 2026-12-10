@@ -33,8 +33,8 @@ class DownloadCsvConnector(ManualCsvConnector):
                 if self._http_get is not None:
                     payload = self._http_get(url)
                 else:
-                    with urllib.request.urlopen(url, timeout=60) as r:
-                        payload = r.read()
+                    from thoth.security import guarded_urlopen
+                    payload = guarded_urlopen(url, timeout=60, max_bytes=50_000_000)
                 break
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403):

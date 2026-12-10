@@ -69,10 +69,10 @@ MAX_PAGE_BYTES = 2_000_000
 
 
 def _default_get(url: str, timeout: float = 20.0) -> bytes:
-    req = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Thoth external acquisition; research use)"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read(MAX_PAGE_BYTES + 1)[:MAX_PAGE_BYTES]
+    from thoth.security import guarded_urlopen
+    return guarded_urlopen(url, timeout=timeout,
+                           headers={"User-Agent": "Mozilla/5.0 (Thoth external acquisition; research use)"},
+                           max_bytes=MAX_PAGE_BYTES)
 
 
 def _default_post_json(url: str, payload: dict, headers: dict) -> dict:

@@ -83,6 +83,10 @@ details{margin-top:.4rem} summary{cursor:pointer;font-weight:600;font-size:.9rem
   <section id="tab-catalogue" class="hidden"><div class="card"><h3>Dataset catalogue</h3><div id="catDiv">—</div></div></section>
 </main>
 <script>
+/* Auth token (production deploys): ?token=... once, then stored locally. */
+(function(){const q=new URLSearchParams(location.search).get('token'); if(q)localStorage.setItem('thoth_token',q);
+const _f=window.fetch.bind(window);
+window.fetch=async(u,o={})=>{const tok=localStorage.getItem('thoth_token'); if(tok){o.headers={...(o.headers||{}),'X-Thoth-Token':tok};} return _f(u,o);};})();
 const EXAMPLES=["What was the CPI index and inflation for All India, Combined sector, in October 2026?",
 "Inflation rate of India in 2025","What was food inflation in India in October 2026?",
 "Compare Tamil Nadu and All India headline inflation for October 2026",
