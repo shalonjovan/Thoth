@@ -195,7 +195,7 @@ class OntologyBuilder:
             concepts=sorted(concepts.values(), key=lambda c: c.concept_id),
             mappings=sorted(mappings.values(), key=lambda m: m.concept_id),
             relations=sorted(relations.values(), key=lambda r: (r.source_id, r.target_id, r.relation_type)),
-            provenance={"dataset_code": dataset_code, "generator": GENERATOR_VERSION,
+            provenance={"engine": "thoth-rules", "dataset_code": dataset_code, "generator": GENERATOR_VERSION,
                         "generated_at": datetime.now(timezone.utc).isoformat(),
                         "existing_version": existing.version if existing else None,
                         "observations_mapped": len(obs)})
@@ -209,6 +209,20 @@ class OntologyBuilder:
                                   payload=artifact.model_dump(), status=artifact.status)
         session.add(row); session.commit()
         return row
+
+    def latest_by_engine(self, session: Session, dataset_code: str, engine: str) -> OntologyArtifact | None:
+        """Latest artifact for a dataset from a specific engine
+        ('nvidia-auto-ontology' | 'thoth-rules') — incremental graph
+        building needs both (AO terms + canonical variables)."""
+        rows = session.scalars(select(OntologyArtifactRow).where(
+            OntologyArtifactRow.dataset_code == dataset_code).order_by(
+            OntologyArtifactRow.created_at.desc())).all()
+        for r in rows:
+            _eng = (r.payload.get("provenance") or {}).get("engine")
+            # legacy rules artifacts predate the engine stamp (engine=None)
+            if _eng == engine or (engine == "thoth-rules" and _eng is None):
+                return OntologyArtifact(**r.payload)
+        return None
 
     def latest(self, session: Session, dataset_code: str) -> OntologyArtifact | None:
         row = session.scalars(select(OntologyArtifactRow).where(

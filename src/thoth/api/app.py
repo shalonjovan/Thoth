@@ -128,8 +128,14 @@ def ingest_ep(dataset_code: str, body: IngestRequest | None = None,
         params = {"slices": slices_until(_date.today())} if spec.access_method == "api" and body and body.live else {}
         run = svc.run(spec, conn, params=params, operator=x_thoth_user or "api",
                       publish=body.publish if body else True)
-        return {"dataset": dataset_code, "status": run.status, "fetched": run.fetched,
-                "accepted": run.accepted, "rejected": run.rejected, "errors": run.errors[:10]}
+        out = {"dataset": dataset_code, "status": run.status, "fetched": run.fetched,
+               "accepted": run.accepted, "rejected": run.rejected, "errors": run.errors[:10],
+               "semantic_trigger": {"dataset": dataset_code, "mode": "incremental",
+                                    "endpoint": "POST /semantic/run"}}
+        if run.status == "SUCCESS" and os.environ.get("THOTH_SEMANTIC_AUTO", "").lower() in ("1", "true"):
+            from thoth.layer2.orchestrator import SemanticOrchestrator
+            out["semantic_run"] = SemanticOrchestrator().run(s, dataset_code=dataset_code, mode="incremental")
+        return out
     finally:
         s.close()
 
@@ -411,6 +417,54 @@ def ontology_build_ep(body: OntologyBuildRequest,
                 "counts": {"concepts": len(art.concepts), "mappings": len(art.mappings),
                            "relations": len(art.relations)},
                 "provenance": art.provenance}
+    finally:
+        s.close()
+
+
+class SemanticRunRequest(BaseModel):
+    dataset_code: str | None = None
+    mode: str = "full"        # full | incremental
+    engine: str = "auto"      # ontology engine: auto (NVIDIA AO) | rules
+
+
+@app.post("/semantic/run")
+def semantic_run_ep(body: SemanticRunRequest,
+                    x_thoth_token: str | None = Header(default=None)):
+    """Semantic Orchestrator agent: Component A -> B -> C with gates.
+    Returns versions, gate results and the step trace."""
+    _require_token(x_thoth_token)
+    bootstrap()
+    s = get_factory()()
+    try:
+        if body.mode == "incremental" and not body.dataset_code:
+            return JSONResponse(status_code=400, content={"error": "incremental mode requires dataset_code"})
+        from thoth.layer2.orchestrator import SemanticOrchestrator
+        orch = SemanticOrchestrator()
+        # engine param is realised inside builder via env-independent path:
+        # ontology node tries Auto Ontology first, rules artifact always added.
+        result = orch.run(s, dataset_code=body.dataset_code, mode=body.mode,
+                          ontology_engine=body.engine)
+        return result
+    finally:
+        s.close()
+
+
+@app.get("/semantic/status")
+def semantic_status_ep():
+    from thoth.layer2.causal.models import CausalAnalysisRow
+    from thoth.layer2.graph.integrate import latest_version
+    from thoth.layer2.ontology.generator import OntologyBuilder
+    bootstrap()
+    s = get_factory()()
+    try:
+        from sqlalchemy import select as _sel
+        kv = latest_version(s)
+        caus = s.scalars(_sel(CausalAnalysisRow).order_by(CausalAnalysisRow.created_at.desc())).first()
+        return {"graph_version": kv.version if kv else None,
+                "graph_status": kv.status if kv else None,
+                "ontology_version": kv.ontology_version if kv else None,
+                "causal_run_id": caus.run_id if caus else None,
+                "causal_artifacts": len((caus.payload or {}).get("artifacts") or []) if caus else 0}
     finally:
         s.close()
 
