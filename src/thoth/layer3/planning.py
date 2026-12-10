@@ -94,7 +94,7 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
     plan.primary_dataset = primary["dataset_code"] if primary else None
     plan.required_datasets = [plan.primary_dataset] if plan.primary_dataset else []
     if parsed.intent in GRAPH_INTENTS:
-        comp = next((c for c in catalogue
+        comp = next((c for c in sorted(catalogue, key=lambda c: (not c["official"], c["dataset_code"]))
                      if c["dataset_code"] != plan.primary_dataset
                      and c["frequency"] == "monthly"
                      and _covers(c, parsed.geography_code, parsed.period_start)), None)

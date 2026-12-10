@@ -53,7 +53,7 @@ class FakeClient:
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s)
+    ingest_all(s, include_fixture=True)
     from thoth.layer2.graph.demo import build_demo_graph
     build_demo_graph(s)
     yield s

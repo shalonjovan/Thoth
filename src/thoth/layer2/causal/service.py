@@ -70,7 +70,7 @@ def build_screening_series(session: Session):
             smap[name] = AlignedSeries(name, periods, values, _desc(unit))
             meta[name] = primary["dataset_code"]
     # complementary weather series (rainfall fixture today, IMD when loaded)
-    for c in cat:
+    for c in sorted(cat, key=lambda c: (not c["official"], c["dataset_code"])):
         if c["dataset_code"] == primary["dataset_code"]:
             continue
         rain_ind = next((i for i in (c.get("indicators") or []) if "RAINFALL" in i), None)
@@ -84,7 +84,8 @@ def build_screening_series(session: Session):
                                        {"frequency": "monthly", "geography_level": "country",
                                         "unit": "mm", "measurement_type": "rainfall_mm"})
             meta[name] = c["dataset_code"]
-        break
+            break
+        # too short (e.g. current-season IMD file): try next candidate
     expert = {(f"{idx_ind}:{d}", f"{idx_ind}:GEN"): "plausible" for d in divisions}
     food_var = f"{idx_ind}:01"
     rain_var = next((k for k in smap if k.startswith("RAINFALL")), None)

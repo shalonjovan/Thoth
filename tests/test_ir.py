@@ -13,7 +13,7 @@ from thoth.layer3.understanding import parse_question
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s)
+    ingest_all(s, include_fixture=True)
     build_demo_graph(s)
     yield s
     s.close()
@@ -196,7 +196,7 @@ def test_new_dataset_with_new_unit_is_queryable_generically(tmp_path):
 
     s = session_factory("sqlite://")()
     try:
-        ingest_all(s)
+        ingest_all(s, include_fixture=True)
         # previously this abstained (temperature not loaded) — see guard test
         assert ask(s, "What was temperature in India in July 2025?")["status"] == "ABSTAIN"
         csv_path = tmp_path / "temp.csv"

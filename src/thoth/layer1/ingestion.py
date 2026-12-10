@@ -225,7 +225,8 @@ class IngestionService:
             input_release_ids=[snap.snapshot_id], output_release_id=release.release_id,
             parameters={"params": params or {}, "operator": operator,
                         "source_url": result.source_url, "publish": publish},
-            assumptions=(f"raw snapshot sha256:{payload_hash[:16]}; "
+            assumptions=(f"{getattr(connector, 'transform_note', '')} "
+                         f"raw snapshot sha256:{payload_hash[:16]}; "
                          f"release_status={rel_status.value}; periods {periods[0] if periods else '?'}..{periods[-1] if periods else '?'}; "
                          "no aggregation/interpolation applied")))
         run.status = "SUCCESS"

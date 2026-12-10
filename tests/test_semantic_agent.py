@@ -15,7 +15,7 @@ from thoth.layer2.orchestrator import SemanticOrchestrator
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s)
+    ingest_all(s, include_fixture=True)
     yield s
     s.close()
 

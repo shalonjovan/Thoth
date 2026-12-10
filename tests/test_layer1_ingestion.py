@@ -10,7 +10,7 @@ from thoth.registry.spec import load_specs
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s)
+    ingest_all(s, include_fixture=True)
     yield s
     s.close()
 
@@ -46,8 +46,8 @@ def test_catalogue_and_series(session):
 
 def test_reingest_is_idempotent_no_new_release(session):
     before = {c["dataset_code"]: c["observations"] for c in catalogue(session)}
-    results = ingest_all(session)
-    assert all(r["status"] in ("NO_NEW_RELEASE", "SKIPPED_UNVERIFIED_ENDPOINT") for r in results)
+    results = ingest_all(session, include_fixture=True)
+    assert all(r["status"] in ("NO_NEW_RELEASE", "SKIPPED_UNVERIFIED_ENDPOINT", "SKIPPED_DOWNLOAD") for r in results)
     after = {c["dataset_code"]: c["observations"] for c in catalogue(session)}
     assert before == after
 
@@ -56,3 +56,28 @@ def test_specs_registered():
     specs = {s.dataset_code: s for s in load_specs("configs/sources")}
     assert specs["mospi_cpi"].official is True
     assert specs["demo_rainfall_monthly"].official is False
+
+
+def test_imd_connector_aggregates_district_daily_to_state_monthly(tmp_path):
+    """Real IMD path: district daily rows -> state monthly means (last
+    Monthly Actual per district-month), quintal-free units (mm)."""
+    from thoth.layer1.connectors.imd_rainfall import ImdRainfallConnector, aggregate_monthly
+    csv_text = (
+        "State,District,Date,Daily Actual,Monthly Date,Monthly Acutual\n"
+        "TAMIL NADU,D1,2025-01-01,10,From 01-01-2025 To 01-01-2025,100.0\n"
+        "TAMIL NADU,D1,2025-01-02,12,From 01-01-2025 To 02-01-2025,120.0\n"
+        "TAMIL NADU,D2,2025-01-01,20,From 01-01-2025 To 01-01-2025,200.0\n"
+        "TAMIL NADU,D1,2024-12-31,5,From 01-12-2024 To 31-12-2024,90.0\n"
+    )
+    recs = aggregate_monthly(csv_text, since="2025-01")
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["geography_code"] == "TAMIL_NADU" and r["period_code"] == "2025-01"
+    assert r["measures"]["RAINFALL_MM"] == pytest.approx((120.0 + 200.0) / 2)  # D1 last=120, D2=200
+    assert r["dimensions"]["aggregation"] == "mean_of_district_monthly_totals"
+
+    conn = ImdRainfallConnector(http_get=lambda url: csv_text.encode())
+    from thoth.registry.spec import load_specs
+    spec = {s.dataset_code: s for s in load_specs("configs/sources")}["imd_rainfall_state_monthly"]
+    res = conn.fetch(spec, params={"since": "2025-01"})
+    assert res.status.value == "SUCCESS" and len(res.records) == 1

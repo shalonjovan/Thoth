@@ -1,20 +1,23 @@
 spec_version: "1.0"
 source_code: imd
-organisation: "India Meteorological Department (IMD)"
-source_name: "IMD rainfall products"
-url: ""
-access_method: download
-licence: "Verify IMD product terms before redistribution"
-trust_status: unverified
-dataset_code: imd_rainfall
-dataset_title: "IMD rainfall (official product TBD)"
-description: "CANDIDATE complementary source (handbook §25-26). Product UNVERIFIED: choose a specific IMD rainfall product, confirm its spatial resolution (grid/station/district), format and licence, then set endpoint. Grid data does NOT auto-map to districts — any spatial aggregation must record method/weights (§8.4). The demo rainfall series in this repo is a labelled synthetic fixture, NOT this dataset."
+organisation: "India Meteorological Department (via National Water Data Portal, NWIC)"
+source_name: "IMD district-wise daily rainfall (NWIC CKAN resource)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_download
+licence: "NWIC open data portal (gov.in) — IMD district-wise daily rainfall; aggregate to monthly state means with method recorded"
+trust_status: approved
+dataset_code: imd_rainfall_state_monthly
+dataset_title: "IMD rainfall, state monthly (from district daily)"
+description: "Real IMD rainfall aggregated district->state monthly (last Monthly Actual per district-month, mean across districts). Verified endpoint 2026-12-11 via NWIC CKAN API (rainfall-daily-imd). NOTE: NWIC district-daily file currently covers the current season (2026-08 onwards, grows with refreshes); historical national monthly series are fragmented per-state telemetry resources on NWIC (probed 2026-12-11) and are not yet onboarded."
 domain: weather
-frequency: daily
-geography_level: grid
-update_schedule: "per selected product (verify)"
-endpoint: ""
+frequency: monthly
+geography_level: state
+update_schedule: "daily source file; monthly aggregation on ingest"
+endpoint: "https://nwdp.nwic.gov.in/dataset/9380580f-9bf0-4708-9773-0cea3cbc595a/resource/8752174f-1d17-4aaf-8058-2eb396f50157/download/rainfall_districtwise_daily_imd.csv"
 method: FILE
-params: {}
+params: {since: "2024-01"}
 official: true
-validation: []
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 3500}}

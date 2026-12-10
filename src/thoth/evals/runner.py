@@ -64,7 +64,7 @@ def run_suite(build_graph: bool = True, golden_path: str = "evals/golden_questio
     data = json.loads(Path(golden_path).read_text())
     session = session_factory("sqlite://")()
     try:
-        ingest_all(session)
+        ingest_all(session, include_fixture=True)  # golden complementary cases use the labelled fixture
         if build_graph:
             from thoth.layer2.graph.demo import build_demo_graph
             build_demo_graph(session)
