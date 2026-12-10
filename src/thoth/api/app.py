@@ -76,6 +76,9 @@ def _startup():
     from thoth.logging_setup import configure_logging
     configure_logging(get_settings().log_level)
     bootstrap()
+    if os.environ.get("THOTH_JOBS_WORKER", "1") != "0":
+        from thoth.jobs import start_worker
+        start_worker(get_factory())
 
 
 import time as _time
@@ -541,6 +544,36 @@ def semantic_status_ep():
                 "causal_artifacts": len((caus.payload or {}).get("artifacts") or []) if caus else 0}
     finally:
         s.close()
+
+
+class JobRequest(BaseModel):
+    kind: str
+    params: dict = {}
+
+
+@app.post("/jobs", status_code=202)
+def create_job_ep(body: JobRequest):
+    """Enqueue async work (ingest|semantic|acquire). Poll GET /jobs/{id}."""
+    try:
+        from thoth.jobs import enqueue
+        return enqueue(get_factory(), body.kind, body.params)
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"error": str(e)})
+
+
+@app.get("/jobs/{job_id}")
+def get_job_ep(job_id: str):
+    from thoth.jobs import get_job
+    job = get_job(get_factory(), job_id)
+    if job is None:
+        return JSONResponse(status_code=404, content={"error": f"unknown job {job_id}"})
+    return job
+
+
+@app.get("/jobs")
+def list_jobs_ep(status: str | None = None, limit: int = 50):
+    from thoth.jobs import list_jobs
+    return {"jobs": list_jobs(get_factory(), status=status, limit=min(limit, 200))}
 
 
 @app.get("/evals/latest")

@@ -134,3 +134,51 @@ def test_ready_endpoint(client):
     assert body["checks"]["database"] == "ok"
     live = client.get("/health/live")
     assert live.status_code == 200 and live.json()["status"] == "ok"
+
+
+def test_jobs_api_and_worker(client, monkeypatch):
+    import time
+    from thoth import jobs as jobs_mod
+    # synchronous execution path (worker thread also runs; run_pending_once is idempotent-safe)
+    enq = client.post("/jobs", json={"kind": "semantic",
+                                     "params": {"dataset_code": "demo_rainfall_monthly",
+                                                "mode": "incremental", "engine": "rules"}})
+    assert enq.status_code == 202, enq.text
+    jid = enq.json()["job_id"]
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        j = client.get(f"/jobs/{jid}").json()
+        if j["status"] in ("done", "failed"):
+            break
+        time.sleep(1)
+    assert j["status"] == "done", j
+    assert j["result"]["graph_version"]
+    bad = client.post("/jobs", json={"kind": "nope", "params": {}})
+    assert bad.status_code == 400
+
+
+def test_job_failure_and_stale_reclaim(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from thoth.canonical.models import Job
+    from thoth.jobs import enqueue, reclaim_stale, run_pending_once
+    factory = client.app.state.__dict__.get("factory") if hasattr(client.app, "state") else None
+    from thoth.api.app import get_factory
+    factory = get_factory()
+    # failed job records error
+    j = enqueue(factory, "ingest", {"dataset_code": "no_such_dataset"})
+    out = run_pending_once(factory)
+    assert out is not None
+    rec = None
+    from thoth.jobs import get_job
+    rec = get_job(factory, j["job_id"])
+    assert rec["status"] == "failed" and "unknown dataset" in (rec["error"] or "")
+    # stale running job reclaimed to queued
+    s = factory()
+    stale = Job(kind="semantic", params={}, status="running",
+                started_at=datetime.now(timezone.utc) - timedelta(hours=2))
+    s.add(stale); s.commit()
+    sid = stale.job_id
+    s.close()
+    assert reclaim_stale(factory) >= 1
+    from thoth.jobs import get_job as _gj
+    assert _gj(factory, sid)["status"] == "queued"

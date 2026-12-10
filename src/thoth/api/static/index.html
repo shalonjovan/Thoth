@@ -80,7 +80,9 @@ details{margin-top:.4rem} summary{cursor:pointer;font-weight:600;font-size:.9rem
   <section id="tab-ontology" class="hidden"><div class="graphHost" data-graph="ontology"></div></section>
   <section id="tab-causal" class="hidden"><div class="graphHost" data-graph="causal"></div></section>
   <section id="tab-unified" class="hidden"><div class="graphHost" data-graph="unified"></div></section>
-  <section id="tab-catalogue" class="hidden"><div class="card"><h3>Dataset catalogue</h3><div id="catDiv">—</div></div></section>
+  <section id="tab-catalogue" class="hidden"><div class="card"><h3>Dataset catalogue</h3><div id="catDiv">—</div>
+<button class="btn secondary" id="semJobBtn" style="margin-top:.6rem">Run semantic update (async job)</button>
+<span id="semJobStatus" class="muted"></span></div></section>
 </main>
 <script>
 /* Auth token (production deploys): ?token=... once, then stored locally. */
@@ -151,6 +153,15 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==='catalogue')loadCatalogue();
   if(['ontology','causal','unified'].includes(b.dataset.tab))loadGraph(b.dataset.tab);
 });
+document.getElementById('semJobBtn').onclick=async()=>{
+  const st=document.getElementById('semJobStatus'); st.textContent='enqueueing…';
+  const r=await fetch('/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'semantic',params:{mode:'full',engine:'auto'}})});
+  const j=await r.json(); st.textContent='job '+j.job_id+' queued';
+  const iv=setInterval(async()=>{const s=await (await fetch('/jobs/'+j.job_id)).json();
+    st.textContent='job '+j.job_id+': '+s.status+(s.result&&s.result.graph_version?' → '+s.result.graph_version:'');
+    if(s.status==='done'||s.status==='failed'){clearInterval(iv); if(s.status==='done')loadGraph(currentTab());}},2000);
+};
+function currentTab(){const b=document.querySelector('nav button.active');return b?b.dataset.tab:'ask';}
 async function loadCatalogue(){
   const j=await (await fetch('/catalogue')).json();
   document.getElementById('catDiv').innerHTML='<table><tr><th>Dataset</th><th>Official</th><th>Observations (latest view)</th><th>Coverage</th><th>Geographies</th></tr>'+
