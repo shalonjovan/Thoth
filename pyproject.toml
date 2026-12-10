@@ -14,6 +14,8 @@ dependencies = [
 ]
 [project.optional-dependencies]
 causal = ["statsmodels>=0.14", "scipy>=1.12"]
+postgres = ["psycopg[binary]>=3.2"]
+deploy = ["alembic>=1.13"]
 dev = ["pytest>=8.0"]
 [project.scripts]
 thoth-api = "thoth.api.app:run"

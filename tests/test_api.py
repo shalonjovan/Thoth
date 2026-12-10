@@ -122,3 +122,24 @@ def test_ask_returns_text_plus_separate_evidence(client):
     ev = body["evidence_bundle"]
     assert "query_summary" in ev and "query_sql_like" in ev
     assert "mospi_cpi" in ev["query_summary"]
+
+
+def test_config_validation():
+    import pytest as _pt
+    from thoth.config import Settings
+    with _pt.raises(ValueError):
+        Settings(agent_engine="bogus")
+    with _pt.raises(ValueError):
+        Settings(rate_limit_per_minute=0)
+    ok = Settings(database_url="sqlite://", agent_engine="custom")
+    assert ok.agent_engine == "custom"
+    assert "tok" not in repr(Settings(auth_token="tok-secret-value"))
+
+
+def test_ready_endpoint(client):
+    r = client.get("/ready")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["checks"]["database"] == "ok"
+    live = client.get("/health/live")
+    assert live.status_code == 200 and live.json()["status"] == "ok"

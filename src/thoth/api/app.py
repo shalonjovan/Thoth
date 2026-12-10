@@ -25,7 +25,8 @@ _bootstrapped = False
 def get_factory():
     global _factory
     if _factory is None:
-        _factory = session_factory()
+        from thoth.config import get_settings
+        _factory = session_factory(get_settings().database_url)
     return _factory
 
 
@@ -71,12 +72,47 @@ def _require_token(x_thoth_token: str | None):
 
 @app.on_event("startup")
 def _startup():
+    from thoth.config import get_settings
+    from thoth.logging_setup import configure_logging
+    configure_logging(get_settings().log_level)
     bootstrap()
 
 
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "thoth"}
+
+
+@app.get("/health/live")
+def health_live():
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready():
+    """Readiness: DB must answer; Auto Ontology reachability reported."""
+    import socket
+    from sqlalchemy import text as _text
+    checks = {"database": "down", "auto_ontology": "skipped"}
+    try:
+        s = get_factory()()
+        try:
+            s.execute(_text("SELECT 1"))
+            checks["database"] = "ok"
+        finally:
+            s.close()
+    except Exception:
+        pass
+    try:
+        from urllib.parse import urlparse
+        from thoth.config import get_settings
+        u = urlparse(get_settings().auto_ontology_url)
+        with socket.create_connection((u.hostname or "127.0.0.1", u.port or 80), timeout=2):
+            checks["auto_ontology"] = "ok"
+    except Exception:
+        checks["auto_ontology"] = "unreachable"
+    code = 200 if checks["database"] == "ok" else 503
+    return JSONResponse(status_code=code, content={"ready": code == 200, "checks": checks})
 
 
 @app.get("/catalogue")

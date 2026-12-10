@@ -1,0 +1,46 @@
+# Thoth production stack.
+# NVIDIA Auto Ontology runs from its own deployment
+# (~/coding/projects/ontology/auto-ontology/docker-compose.yml) and is
+# reached via host.docker.internal — see THOTH_AUTO_ONTOLOGY_URL.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: thoth
+      POSTGRES_USER: thoth
+      POSTGRES_PASSWORD: ${THOTH_POSTGRES_PASSWORD:?set THOTH_POSTGRES_PASSWORD in .env}
+    volumes:
+      - thoth-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U thoth -d thoth"]
+      interval: 5s
+      retries: 12
+
+  thoth:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      THOTH_DATABASE_URL: postgresql+psycopg://thoth:${THOTH_POSTGRES_PASSWORD}@postgres:5432/thoth
+      THOTH_API_TOKEN: ${THOTH_API_TOKEN:-}
+      THOTH_AGENT_ENABLED: "1"
+      THOTH_SEMANTIC_AUTO: "1"
+      THOTH_AUTO_ONTOLOGY_URL: http://host.docker.internal:3000
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
+      LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2:-false}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      THOTH_LOG_LEVEL: ${THOTH_LOG_LEVEL:-INFO}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${THOTH_PORT:-8000}:8000"
+    volumes:
+      - thoth-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  thoth-pgdata:
+  thoth-data:

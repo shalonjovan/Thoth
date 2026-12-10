@@ -1,0 +1,23 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Unit tests (offline; live-stack tests skip by default)
+        run: python -m pytest -q
+      - name: Migration smoke test
+        run: |
+          alembic -c alembic.ini upgrade head
+          python -c "import sqlite3; print(len(sqlite3.connect('thoth.db').execute(\"select name from sqlite_master where type='table'\").fetchall()), 'tables')"
