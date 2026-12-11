@@ -10,7 +10,7 @@ and usable; `CANDIDATE` = registry spec exists, endpoint/access unverified;
 | Rainfall (monthly) | — (synthetic) | FIXTURE | monthly; All India | Deterministic seed-42 fixture demonstrating connector + compatibility + causal pipeline. **Never cite as official.** |
 | RBI DBIE macro/financial | RBI | **INCLUDED** (`rbi_economic_indicators`, see update below) | monthly; country | Verified live via RBIH data API 2026-12-11 |
 | IMD rainfall (official) | IMD | CANDIDATE (`imd_rainfall`) | daily; grid/station | Would replace the fixture for real weather tests. Grid→district mapping needs an explicit, recorded aggregation. |
-| AGMARKNET mandi prices | AGMARKNET | CANDIDATE (`agmarknet_mandi`) | daily; market | Commodity supply/price signals for food CPI. Needs explicit daily→monthly aggregation with coverage. |
+| AGMARKNET mandi prices | DMI (Agmarknet 2.0 API) | **STRUCTURE BUILT, activation pending token** | daily; market→state monthly | Connector implemented + tested (arrival-weighted modal ₹/quintal→₹/kg); price endpoint captcha-gated (TOKEN_OR_CAPTCHA_REQUIRED probed live 2026-12-11) — set AGMARKNET_CAPTCHA_TOKEN or DATA_GOV_IN_API_KEY in env/.env to activate |
 
 Selection protocol for any future inclusion (§27): conceptual relevance to
 the mechanism, source credibility + access rights (verified endpoint),

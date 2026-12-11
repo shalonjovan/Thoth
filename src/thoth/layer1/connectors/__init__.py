@@ -1,4 +1,5 @@
 from .base import Connector, FetchResult, FetchStatus
+from .agmarknet import AgmarknetConnector
 from .download_csv import DownloadCsvConnector
 from .factory import make_connector
 from .imd_gridded import ImdGriddedConnector

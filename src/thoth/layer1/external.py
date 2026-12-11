@@ -46,15 +46,18 @@ JEV_ENDPOINT_OPENCODE = "https://opencode.ai/inference/systemone/v1/systemone"
 
 
 def jev_config() -> tuple[str, str, str]:
+    from thoth.layer1.envfile import load_env_file
+    _envf = load_env_file()
     """(endpoint, model, api_key) resolution:
     1. OpenCode inference gateway (OPENCODE_API_KEY) -> jev-1.14 there
     2. Direct TypeSafe API (TYPESAFE_API_KEY / JEV_API_KEY) -> jev-latest
     Keys come from the environment only — never from files or code."""
-    oc = os.environ.get("OPENCODE_API_KEY", "")
+    oc = os.environ.get("OPENCODE_API_KEY", "") or _envf.get("OPENCODE_API_KEY", "")
     if oc:
         return (os.environ.get("THOTH_JEV_ENDPOINT", JEV_ENDPOINT_OPENCODE),
                 os.environ.get("THOTH_JEV_MODEL", "jev-1.14"), oc)
-    ts = os.environ.get("TYPESAFE_API_KEY") or os.environ.get("JEV_API_KEY", "")
+    ts = (os.environ.get("TYPESAFE_API_KEY") or os.environ.get("JEV_API_KEY", "")
+          or _envf.get("TYPESAFE_API_KEY", "") or _envf.get("JEV_API_KEY", ""))
     if ts:
         return (os.environ.get("THOTH_JEV_ENDPOINT", JEV_ENDPOINT_TYPESAFE),
                 os.environ.get("THOTH_JEV_MODEL", "jev-latest"), ts)

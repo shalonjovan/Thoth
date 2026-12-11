@@ -171,3 +171,60 @@ def test_imd_subdivision_html_parser():
     jul = [r for r in recs if r["period_code"] == "2023-07"][0]
     assert jul["measures"]["RAINFALL_MM"] == 271.8
     assert jul["dimensions"]["subdivision"] == "Lakshadweep"
+
+
+def test_agmarknet_connector_aggregates_weighted_modal_fake_transport():
+    import json as _json
+    from thoth.layer1.connectors.agmarknet import AgmarknetConnector
+    from thoth.registry.spec import load_specs
+
+    def fake_get(url):
+        if "/location/state" in url:
+            return _json.dumps({"states": [{"id": 31, "state_name": "Tamil Nadu"}],
+                                "pagination": {"next_page": None}}).encode()
+        if "/commodities" in url:
+            return _json.dumps({"data": [{"id": 23, "cmdt_name": "Onion"}],
+                                "pagination": {"next_page": None}}).encode()
+        if "specific-commodity" in url:
+            return _json.dumps({"markets": [
+                {"marketName": "M1", "dates": [{"arrivalDate": "02/01/2025", "data": [
+                    {"variety": "Red", "arrivals": 10.0, "minimumPrice": 1500,
+                     "maximumPrice": 2500, "modalPrice": 2000}]}]},
+                {"marketName": "M2", "dates": [{"arrivalDate": "03/01/2025", "data": [
+                    {"variety": "Red", "arrivals": 30.0, "minimumPrice": 2500,
+                     "maximumPrice": 3500, "modalPrice": 3000}]}]},
+            ]}).encode()
+        raise AssertionError(url)
+
+    spec = {s.dataset_code: s for s in load_specs("configs/sources")}["agmarknet_mandi_monthly"]
+    res = AgmarknetConnector(http_get=fake_get).fetch(spec, params={"since": "2025-01", "years": [2025]})
+    assert res.status.value == "SUCCESS"
+    tn = [r for r in res.records if r["geography_code"] == "TAMIL_NADU" and r["period_code"] == "2025-01"]
+    assert len(tn) == 1
+    # weighted: (2000*10 + 3000*30)/40 = 2750 Rs/qtl -> 27.5 Rs/kg
+    assert tn[0]["measures"]["AGMKT_ONION_MODAL_INR_KG"] == pytest.approx(27.5)
+    assert tn[0]["measure_units"]["AGMKT_ONION_MODAL_INR_KG"] == "inr_per_kg"
+
+
+def test_agmarknet_captcha_gate_maps_to_access_denied():
+    import urllib.error
+    from thoth.layer1.connectors.agmarknet import AgmarknetConnector
+    from thoth.registry.spec import load_specs
+
+    def fake_get(url):
+        if "/location/state" in url:
+            import json as _j
+            return _j.dumps({"states": [{"id": 31, "state_name": "Tamil Nadu"}], "pagination": {"next_page": None}}).encode()
+        if "/commodities" in url:
+            import json as _j
+            return _j.dumps({"data": [{"id": 23, "cmdt_name": "Onion"}], "pagination": {"next_page": None}}).encode()
+        raise urllib.error.HTTPError(url, 400, "Bad Request", {}, _io_bytes(b'{"detail":"Captcha key and captcha value are required.","code":"TOKEN_OR_CAPTCHA_REQUIRED"}'))
+
+    def _io_bytes(b):
+        import io as _io
+        return _io.BytesIO(b)
+
+    spec = {s.dataset_code: s for s in load_specs("configs/sources")}["agmarknet_mandi_monthly"]
+    res = AgmarknetConnector(http_get=fake_get).fetch(spec, params={"since": "2025-01", "years": [2025]})
+    assert res.status.value == "ACCESS_DENIED"
+    assert "captcha" in res.errors[0].lower() or "TOKEN" in res.errors[0]

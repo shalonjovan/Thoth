@@ -1,0 +1,21 @@
+spec_version: "1.0"
+source_code: agmarknet
+organisation: "Directorate of Marketing & Inspection (DMI), Govt of India"
+source_name: "AGMARKNET 2.0 API (api.agmarknet.gov.in/v1)"
+url: "https://agmarknet.gov.in"
+access_method: agmarknet_api
+licence: "DMI price data via Agmarknet 2.0 API; price endpoint is captcha-token gated (set AGMARKNET_CAPTCHA_TOKEN or DATA_GOV_IN_API_KEY in env/.env to activate — metadata endpoints are public)"
+trust_status: approved
+dataset_code: agmarknet_mandi_monthly
+dataset_title: "AGMARKNET mandi modal prices, state monthly (₹/kg)"
+description: "Real DMI mandi modal prices aggregated arrival-weighted per state-month (₹/quintal/100 -> ₹/kg). Metadata endpoints verified live 2026-12-11; price endpoint returns TOKEN_OR_CAPTCHA_REQUIRED without a token (activation: env key, see licence)."
+domain: agriculture_prices
+frequency: monthly
+geography_level: state
+update_schedule: "daily source; monthly aggregation on ingest"
+endpoint: "https://api.agmarknet.gov.in/v1"
+method: GET
+params: {commodities: ["Onion"], years: [2024, 2025], since: "2024-01"}
+official: true
+required_measures: []
+validation: []

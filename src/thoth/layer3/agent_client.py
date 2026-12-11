@@ -36,6 +36,13 @@ def load_openrouter_key(explicit: str | None = None) -> str:
     env_key = os.environ.get("OPENROUTER_API_KEY", "")
     if env_key:
         return env_key
+    try:
+        from thoth.layer1.envfile import load_env_file
+        file_key = load_env_file().get("OPENROUTER_API_KEY", "")
+        if file_key:
+            return file_key
+    except Exception:
+        pass
     auth_path = pathlib.Path(os.environ.get(
         "THOTH_OPENROUTER_AUTH_FILE",
         str(pathlib.Path.home() / ".local/share/opencode/auth.json")))
