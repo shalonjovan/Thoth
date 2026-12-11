@@ -92,3 +92,7 @@ tests/evals seed only recorded real IMD TN data.
   Dataset deleted from DB, spec removed. Ladakh coverage = national
   district file (Aug-2026+, station-based). No NWIC station package for
   Ladakh exists (CKAN probes 2026-12-11: only groundwater packages).
+
+## Update 2026-12-11 (data.gov.in probe + UT evidence completion)
+- data.gov.in CKAN API (`/api/3/action/package_search?q=ladakh+rainfall`) redirects to `page_not_found` (200 HTML, no JSON) as of 2026-12-11 — no unauthenticated programmatic catalog access; dataset pages require the portal/API key.
+- Andaman & Nicobar / Ladakh / Lakshadweep historical station series: NWIC CKAN searches (2026-12-11: "Andaman rainfall", "Port Blair rainfall IMD", "Kargil rainfall", "Leh Ladakh rainfall IMD", "Kavaratti rainfall", "Minicoy rainfall Lakshadweep", plus CWC package resource audit of 92 resources) return **no rainfall station package for these UTs** (only groundwater/water-quality). Coverage: national IMD district file Aug-2026+ (all UTs) + IMD Pune gridded 2015-2024 areal estimates for Andaman & Lakshadweep (labelled method). Ladakh historical UT series remains unavailable from public NWIC sources — recorded, not approximated.

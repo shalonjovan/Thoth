@@ -27,7 +27,7 @@ from thoth.layer1.catalogue import check_compatibility
 from thoth.layer2.causal.models import (
     CausalEffect, EvidenceAssessment, RelationshipArtifact,
 )
-from thoth.layer2.causal.stats import (bh_fdr, did_estimate, granger, iv_estimate,
+from thoth.layer2.causal.stats import (bh_fdr, did_estimate, ges_search, granger, iv_estimate,
                                      log_changes, ols_effect, pc_orient, pc_skeleton,
                                      pearson, stationarity_report)
 
@@ -121,6 +121,25 @@ def discover(series_map: dict[str, AlignedSeries], *,
         except Exception as _e:  # sensitivity must never break the primary pipeline
             pc_info["error"] = str(_e)
 
+    # --- GES score-based sensitivity (subset: most-connected variables) ---
+    ges_info: dict = {"directed": [], "subset": [], "note": "score-based sensitivity only; equivalence-class orientations are not causal proof"}
+    ges_directed_pairs: set[tuple] = set()
+    if len(names) >= 3:
+        try:
+            _mat = np.column_stack([trans[n] for n in names])
+            _corr = np.corrcoef(_mat.T)
+            _strength = np.nanmean(np.abs(_corr), axis=1)
+            _order = list(np.argsort(-_strength)[:7])
+            _sub_idx = sorted(_order.tolist())
+            _sub_names = [names[i] for i in _sub_idx]
+            _edges, _score = ges_search(_mat[:, _sub_idx])
+            ges_directed_pairs = {(_sub_names[a], _sub_names[b]) for a, b in _edges}
+            ges_info = {"directed": [[_sub_names[a], _sub_names[b]] for a, b in _edges],
+                        "subset": _sub_names, "score": _score,
+                        "note": "GES hill-climbing (Gaussian BIC) on top-connected subset; sensitivity only"}
+        except Exception as _e:
+            ges_info["error"] = str(_e)[:200]
+
     # --- compatibility pre-check (all pairs share run-level descriptors) ---
     compat_issues = []
     for i, a in enumerate(names):
@@ -165,7 +184,7 @@ def discover(series_map: dict[str, AlignedSeries], *,
                                 "frequency": desc[a].get("frequency", "monthly"),
                                 "contemporaneous": False},
                     provenance={"run_id": run_id, "generator": RUN_VERSION,
-                                "methods": ["pearson", "granger_ols_f", "bh_fdr", "split_half", "pc_stable_skeleton_sensitivity", "adf_kpss_stationarity"],
+                                "methods": ["pearson", "granger_ols_f", "bh_fdr", "split_half", "pc_stable_skeleton_sensitivity", "ges_bic_sensitivity", "adf_kpss_stationarity"],
                                 "alignment": "log-changes for index series; native otherwise",
                                 "geography": geography})
         ev = EvidenceAssessment()
@@ -205,7 +224,8 @@ def discover(series_map: dict[str, AlignedSeries], *,
         stab = _split_half_sign_stable(trans[a], trans[b], lag=1)
         ev.robustness_detail = {"split_half": stab, "lag2_pvalue": p2,
                                 "pc_skeleton_adjacent": (a, b) in pc_adjacent,
-                                "pc_directed": (a, b) in pc_directed_pairs}
+                                "pc_directed": (a, b) in pc_directed_pairs,
+                                "ges_directed": (a, b) in ges_directed_pairs}
         if discusses and stab.get("stable"):
             ev.robustness = "stable"
         elif discusses:
@@ -314,7 +334,8 @@ def discover(series_map: dict[str, AlignedSeries], *,
     return {"run_id": run_id, "version": RUN_VERSION, "artifacts": artifacts, "rejected": rejected,
             "diagnostics": {"compatible": True, "n_series": len(names), "periods": [periods[0], periods[-1]] if periods else [],
                             "n_tests": {"granger_ordered_pairs": len(granger_tests)},
-                            "stationarity": stationarity, "pc_skeleton": pc_info},
+                            "stationarity": stationarity, "pc_skeleton": pc_info,
+                            "ges_sensitivity": ges_info},
             "provenance": {"run_id": run_id, "generator": RUN_VERSION,
                            "generated_at": datetime.now(timezone.utc).isoformat(),
                            "q_threshold": Q_THRESHOLD,

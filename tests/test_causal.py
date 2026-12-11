@@ -186,3 +186,28 @@ def test_pair_filter_computes_only_focus_pairs():
     # only 2 ordered pairs computed (focus_a->other_b, other_b->focus_a, ...->other_c)
     assert res["diagnostics"]["n_tests"]["granger_ordered_pairs"] == 4
     assert all("focus_a" in (art.source + art.target) for art in res["artifacts"])
+
+
+def test_ges_collider_and_chain_skeletons():
+    import numpy as _np
+    from thoth.layer2.causal.stats import ges_search
+    rng = _np.random.default_rng(11)
+    n = 400
+    x = rng.normal(0, 1, n); y = rng.normal(0, 1, n); z = 0.8 * x + 0.8 * y + rng.normal(0, 0.5, n)
+    d, _s = ges_search(_np.column_stack([x, y, z]))
+    assert d == [(0, 2), (1, 2)]  # collider oriented into sink
+    x2 = rng.normal(0, 1, n); y2 = 0.9 * x2 + rng.normal(0, 0.5, n); z2 = 0.9 * y2 + rng.normal(0, 0.5, n)
+    d2, _s2 = ges_search(_np.column_stack([x2, y2, z2]))
+    skel = sorted(tuple(sorted(e)) for e in d2)
+    assert skel == [(0, 1), (1, 2)]  # chain skeleton (score-equivalent orientation acceptable)
+
+
+def test_discovery_includes_ges_sensitivity():
+    x, y, z = _lagged_series()
+    smap = {"a": AlignedSeries("a", PERIODS, x.tolist(), _desc()),
+            "b": AlignedSeries("b", PERIODS, y.tolist(), _desc()),
+            "c": AlignedSeries("c", PERIODS, z.tolist(), _desc())}
+    res = discover(smap, expert_constraints={("a", "b"): "plausible"})
+    ges = res["diagnostics"]["ges_sensitivity"]
+    assert "subset" in ges and "directed" in ges
+    assert res["diagnostics"]["pc_skeleton"]["edges"] is not None

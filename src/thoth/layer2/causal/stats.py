@@ -403,3 +403,106 @@ def iv_estimate(y, x_endog, z_instrument):
     return {"estimated": True, "method": "iv_2sls_single_instrument", "estimate": est,
             "ci_low": est - 2 * se2, "ci_high": est + 2 * se2, "se": se2,
             "diagnostics": {"first_stage_F": F, "first_stage_coef": float(beta2[1] * 0 + beta_first[1])}}
+
+
+# --- GES-style greedy DAG search (Gaussian BIC hill-climbing) ---
+def _local_bic(data: np.ndarray, node: int, parents: tuple, cache: dict) -> float:
+    key = (node, parents)
+    if key in cache:
+        return cache[key]
+    y = data[:, node]
+    n = len(y)
+    if parents:
+        X = np.column_stack([np.ones(n)] + [data[:, p] for p in parents])
+    else:
+        X = np.ones((n, 1))
+    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    resid = y - X @ beta
+    rss = max(float(resid @ resid), 1e-12)
+    score = -0.5 * n * math.log(rss / n) - 0.5 * (len(parents) + 1) * math.log(n)
+    cache[key] = score
+    return score
+
+
+def _reaches(adj: dict, src: int, dst: int) -> bool:
+    stack, seen = [src], set()
+    while stack:
+        u = stack.pop()
+        if u == dst:
+            return True
+        if u in seen:
+            continue
+        seen.add(u)
+        stack.extend(adj.get(u, ()))
+    return False
+
+
+def ges_search(data: np.ndarray):
+    """Greedy equivalence-style DAG hill-climbing (add/delete/reverse moves
+    maximizing total Gaussian BIC). Bounded for p<=8 variables (callers
+    subset). Returns (directed_edges, total_score). Sensitivity analysis:
+    score-equivalent DAGs fit identically — orientation claims still go
+    through discovery.py evidence classification."""
+    data = np.asarray(data, float)
+    n, p = data.shape
+    if p < 2 or n < 12:
+        return [], 0.0
+    cache: dict = {}
+    parents: dict[int, set] = {i: set() for i in range(p)}
+
+    def total_score(par: dict) -> float:
+        return sum(_local_bic(data, i, tuple(sorted(par[i])), cache) for i in range(p))
+
+    cur = total_score(parents)
+    improved = True
+    while improved:
+        improved = False
+        best_gain, best_move, best_par = 1e-9, None, None
+        # generate moves
+        moves = []
+        for a in range(p):
+            for b in range(p):
+                if a == b:
+                    continue
+                if b not in parents[a]:  # add a->b if acyclic (no path b~>a)
+                    adj = {i: set(parents[i]) for i in range(p)}
+                    # edge a->b means a parent of b; cycle if b reaches a via parent links reversed:
+                    # build children adjacency for reachability b -> ... -> a
+                    children = {i: set() for i in range(p)}
+                    for node, ps in parents.items():
+                        for par in ps:
+                            children[par].add(node)
+                    if not _reaches(children, b, a):
+                        moves.append(("add", a, b))
+                if a in parents[b]:  # delete a->b and reverse b->a candidates handled below
+                    moves.append(("del", a, b))
+                    # reverse: delete a->b then add b->a if acyclic
+                    moves.append(("rev", a, b))
+        for kind, a, b in moves:
+            trial = {i: set(parents[i]) for i in range(p)}
+            if kind == "add":
+                trial[b].add(a)
+            elif kind == "del":
+                trial[b].discard(a)
+            else:  # rev a->b becomes b->a
+                trial[b].discard(a)
+                children = {i: set() for i in range(p)}
+                for node, ps in trial.items():
+                    for par in ps:
+                        children[par].add(node)
+                if _reaches(children, a, b):
+                    continue
+                trial[a].add(b)
+            # only affected nodes change score: b (and a for reverse)
+            gain = 0.0
+            for node in ({b} if kind != "rev" else {a, b}):
+                gain += _local_bic(data, node, tuple(sorted(trial[node])), cache) \
+                    - _local_bic(data, node, tuple(sorted(parents[node])), cache)
+            if gain > best_gain:
+                best_gain, best_move, best_par = gain, (kind, a, b), trial
+        if best_move is not None:
+            parents = best_par
+            cur += best_gain
+            improved = True
+    directed = sorted((par, node) for node in range(p) for par in parents[node])
+    return directed, round(float(cur), 3)
