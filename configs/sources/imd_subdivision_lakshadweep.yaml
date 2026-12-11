@@ -1,0 +1,23 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "India Meteorological Department (Pune, CMG)"
+source_name: "IMD Lakshadweep subdivision monthly rainfall (Pune HTML tables)"
+url: "https://imdpune.gov.in/cmpg/subdivrainfall/"
+access_method: imd_subdivision
+licence: "IMD Pune public rainfall tables (1901-present, area-weighted subdivision series)"
+trust_status: approved
+dataset_code: imd_subdivision_lakshadweep_monthly
+dataset_title: "IMD subdivision rainfall, Lakshadweep monthly (official ACTL)"
+description: "Real IMD official subdivision monthly ACTL series parsed from Pune HTML tables (verified live 2026-12-11)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "monthly on ingest"
+endpoint: "https://imdpune.gov.in/cmpg/subdivrainfall/lakshadweep.html"
+method: GET
+params: {geography: "LAKSHADWEEP", subdivision: "Lakshadweep", since: "2015-01"}
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

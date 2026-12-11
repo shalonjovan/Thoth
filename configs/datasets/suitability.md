@@ -96,3 +96,22 @@ tests/evals seed only recorded real IMD TN data.
 ## Update 2026-12-11 (data.gov.in probe + UT evidence completion)
 - data.gov.in CKAN API (`/api/3/action/package_search?q=ladakh+rainfall`) redirects to `page_not_found` (200 HTML, no JSON) as of 2026-12-11 — no unauthenticated programmatic catalog access; dataset pages require the portal/API key.
 - Andaman & Nicobar / Ladakh / Lakshadweep historical station series: NWIC CKAN searches (2026-12-11: "Andaman rainfall", "Port Blair rainfall IMD", "Kargil rainfall", "Leh Ladakh rainfall IMD", "Kavaratti rainfall", "Minicoy rainfall Lakshadweep", plus CWC package resource audit of 92 resources) return **no rainfall station package for these UTs** (only groundwater/water-quality). Coverage: national IMD district file Aug-2026+ (all UTs) + IMD Pune gridded 2015-2024 areal estimates for Andaman & Lakshadweep (labelled method). Ladakh historical UT series remains unavailable from public NWIC sources — recorded, not approximated.
+
+## Update 2026-12-11 (subdivision series + Andaman evidence)
+
+- **Lakshadweep**: official IMD Pune subdivision page exists
+  (`subdivrainfall/lakshadweep.html`, ACTL 1901-2026) — onboarded as
+  `imd_subdivision_lakshadweep_monthly` (141 months 2015+), **replacing**
+  the gridded bounding-box estimate (deleted from DB + spec removed).
+- **Jammu & Kashmir incl. Ladakh**: IMD subdivision #16 is the combined
+  "Jammu & Kashmir and Ladakh" subdivision (no separate Ladakh series
+  exists anywhere searched) — onboarded as `imd_subdivision_jk_monthly`
+  labelled with the combined subdivision name. Ladakh-specific historical
+  series: **not publicly available** (NWIC CKAN searches + CWC package
+  audit 2026-12-11; IMD subdivisions list Ladakh only inside #16).
+- **Andaman & Nicobar**: subdivision #1 exists in IMD lists, but its Pune
+  HTML page slug could not be located (index 403; candidate slugs 404:
+  andaman, andamannicobarislands, andamanandnicobar, andamanislands,
+  nicobar, %26 variants) and data.gov.in file download is WAF-403.
+  Gridded bounding-box estimate (2015-2024, method labelled) remains the
+  historical source for A&N until the page/file becomes reachable.

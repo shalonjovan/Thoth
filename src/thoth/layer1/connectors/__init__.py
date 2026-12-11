@@ -2,8 +2,9 @@ from .base import Connector, FetchResult, FetchStatus
 from .download_csv import DownloadCsvConnector
 from .factory import make_connector
 from .imd_gridded import ImdGriddedConnector
+from .imd_subdivision import ImdSubdivisionConnector
 from .imd_rainfall import ImdRainfallConnector
 from .manual_csv import ManualCsvConnector
 from .mospi_cpi import MospiCpiConnector
 __all__ = ["Connector", "FetchResult", "FetchStatus", "ManualCsvConnector",
-           "MospiCpiConnector", "DownloadCsvConnector", "ImdRainfallConnector", "ImdGriddedConnector", "make_connector"]
+           "MospiCpiConnector", "DownloadCsvConnector", "ImdRainfallConnector", "ImdGriddedConnector", "ImdSubdivisionConnector", "make_connector"]

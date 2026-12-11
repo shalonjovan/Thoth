@@ -157,3 +157,17 @@ def test_imd_gridded_monthly_means():
     out = _monthly_means(blob, 2023, (32.3, 37.0, 74.0, 81.0))
     assert out["2023-01"] == 62.0  # 2.0mm/day * 31 days
     assert out["2023-02"] == 56.0
+
+
+def test_imd_subdivision_html_parser():
+    from thoth.layer1.connectors.imd_subdivision import parse_subdivision_html
+    html = """<table>
+    <tr><td>Year</td><td></td><td>Jan</td><td>Feb</td></tr>
+    <tr><td>(1971-2020)</td><td>NORM</td><td>10.0</td><td>20.0</td></tr>
+    <tr><td>2023</td><td>ACTL</td><td>30.5</td><td>40.0</td><td>50.0</td><td>60.0</td><td>70.0</td><td>80.0</td><td>271.8</td><td>90.0</td><td>100.0</td><td>110.0</td><td>120.0</td><td>130.0</td><td>999.9</td></tr>
+    </table>"""
+    recs = parse_subdivision_html(html, "LAKSHADWEEP", "Lakshadweep", "Lakshadweep", since="2015-01")
+    assert len(recs) == 12
+    jul = [r for r in recs if r["period_code"] == "2023-07"][0]
+    assert jul["measures"]["RAINFALL_MM"] == 271.8
+    assert jul["dimensions"]["subdivision"] == "Lakshadweep"
