@@ -115,3 +115,21 @@ tests/evals seed only recorded real IMD TN data.
   nicobar, %26 variants) and data.gov.in file download is WAF-403.
   Gridded bounding-box estimate (2015-2024, method labelled) remains the
   historical source for A&N until the page/file becomes reachable.
+
+## Update 2026-12-11 (AGMARKNET captcha evidence + DSP probe)
+
+- **AGMARKNET 2.0 API** (`api.agmarknet.gov.in/v1`): metadata endpoints are
+  public (states/commodities verified live, 200), but the price endpoint
+  `GET /prices-and-arrivals/date-wise/specific-commodity?year&month&stateId&commodityId`
+  returns **HTTP 400 `TOKEN_OR_CAPTCHA_REQUIRED`** ("Captcha key and captcha
+  value are required") — probed live 2026-12-11 with the exact contract from
+  public scraper code. The alternate data.gov.in resource API
+  (`9ef84268-...`) requires a registered `api-key`. **Activation requires
+  either a data.gov.in API key or a captcha-token service — user action.**
+  Spec `agmarknet_mandi` remains disabled with this evidence; no values
+  are fabricated in its place (external-estimate path covers price asks).
+- **IMD DSP portal** (`dsp.imdpune.gov.in/home_ogd_rainfall.php`): JS-driven
+  region form (postback selects, no static file links); Andaman subdivision
+  page slug undiscoverable after probing (index 403; candidate slugs 404).
+  Andaman historical coverage therefore remains the labelled IMD Pune
+  gridded bounding-box estimate (2015-2024) + national file (2026-08+).
