@@ -4,7 +4,7 @@
 
 ```bash
 pip install -e ".[dev]"
-PYTHONPATH=src python3 -m thoth.layer1.cli ingest-fixture   # offline recorded MoSPI fixture
+PYTHONPATH=src python3 -m thoth.layer1.cli ingest-live      # live MoSPI + IMD downloads
 PYTHONPATH=src python3 -m thoth.evals.runner --compare     # golden eval (treatment vs baseline)
 PYTHONPATH=src uvicorn thoth.api.app:app --reload          # http://127.0.0.1:8000 (UI + /ask)
 # live data instead of the recorded fixture:

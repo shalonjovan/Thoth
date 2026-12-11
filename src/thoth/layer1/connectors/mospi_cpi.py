@@ -6,8 +6,9 @@ month_code/state_code/sector_code, limit=100, meta_data.totalPages paging.
 
 Two modes:
 - live=True: fetch from the API (opt-in; needs network).
-- live=False (default): read the recorded fixture tests/fixtures/mospi_cpi_fixture.json
-  so tests/CI are deterministic offline.
+- live=False: read the recorded API fixture (tests/fixtures/mospi_cpi_fixture.json,
+  recorded live 2026-12-09) so tests/CI are deterministic offline.
+  The production factory (factory.make_connector) defaults to live=True.
 """
 from __future__ import annotations
 
@@ -75,7 +76,8 @@ class MospiCpiConnector(Connector):
 
     def __init__(self, fixture_path: str | Path | None = None, live: bool = False,
                  http_get=None, sleep=time.sleep, cache_dir: str | Path | None = None):
-        self.fixture_path = Path(fixture_path) if fixture_path else Path("tests/fixtures/mospi_cpi_fixture.json")
+        self.fixture_path = Path(fixture_path) if fixture_path else (
+            Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "mospi_cpi_fixture.json")
         self.live = live
         self.cache_dir = Path(cache_dir) if cache_dir else None  # recorded slice files {state}_{sector}_{y}_{m}.json
         self._http_get = http_get  # injectable for failure-injection tests

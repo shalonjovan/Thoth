@@ -28,7 +28,7 @@ GENERATOR_VERSION = "thoth-ontology-rules-1.0"
 METRIC_DEFINITIONS = {
     "CPI_INFLATION_YOY": "Year-on-year percentage change of the CPI index vs the same month previous year: 100*(idx_t/idx_t-12 - 1).",
     "CPI_INDEX": "CPI index level, base 2024=100.",
-    "RAINFALL_MM": "Total rainfall in the month, millimetres (fixture series — not official).",
+    "RAINFALL_MM": "Total rainfall in the month, millimetres (IMD via NWIC).",
 }
 
 

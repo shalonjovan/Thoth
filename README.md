@@ -13,7 +13,7 @@ Quickstart:
 ```bash
 pip install -e ".[dev]"
 python -m pytest -q
-python -m thoth.layer1.cli ingest-fixture   # load offline CPI fixture (+ complementary fixture)
+python -m thoth.layer1.cli ingest-live      # live MoSPI + IMD downloads (production path)
 python -m thoth.evals.runner                 # golden-set evaluation
 uvicorn thoth.api.app:app --reload           # API + UI (needs PYTHONPATH=src or pip install -e .)
 ```

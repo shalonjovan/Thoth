@@ -32,7 +32,7 @@ def build_screening_series(session: Session, geography: str = "ALL_INDIA"):
     """Screening population for Component B (catalogue-driven):
     GEN + all CPI divisions (index levels) from the primary prices
     dataset, plus ONE mechanism-based complementary series (rainfall
-    fixture / IMD when loaded). Returns (smap, expert, geography, meta)
+    IMD when loaded). Returns (smap, expert, geography, meta)
     where meta maps variable name -> dataset_code (for incremental runs)."""
     from thoth.layer1.catalogue import catalogue, category_hierarchy, dataset_categories
     from thoth.layer1.catalogue import series as cat_series
@@ -69,7 +69,7 @@ def build_screening_series(session: Session, geography: str = "ALL_INDIA"):
                          if d["code"] == idx_ind), "index_points")
             smap[name] = AlignedSeries(name, periods, values, _desc(unit))
             meta[name] = primary["dataset_code"]
-    # complementary weather series (rainfall fixture today, IMD when loaded)
+    # complementary weather series (real IMD rainfall datasets when loaded)
     for c in sorted(cat, key=lambda c: (not c["official"], c["dataset_code"])):
         if c["dataset_code"] == primary["dataset_code"]:
             continue

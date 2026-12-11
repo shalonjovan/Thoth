@@ -64,7 +64,7 @@ def main(argv=None) -> int:
             return 0
         results = ingest_all(session, live=True, include_downloads=True)
         print(json.dumps(results, indent=2))
-        return 0 if all(r["status"] in ("SUCCESS", "NO_NEW_RELEASE", "SKIPPED_UNVERIFIED_ENDPOINT", "SKIPPED_FIXTURE", "SKIPPED_DOWNLOAD") for r in results) else 1
+        return 0 if all(r["status"] in ("SUCCESS", "NO_NEW_RELEASE", "SKIPPED_UNVERIFIED_ENDPOINT", "SKIPPED_DOWNLOAD") for r in results) else 1
     finally:
         session.close()
 

@@ -4,7 +4,7 @@ import thoth.layer2.graph.models  # noqa: F401
 import thoth.layer2.ontology.models  # noqa: F401
 from thoth.canonical.store import session_factory
 from thoth.layer1.cli import ingest_all
-from thoth.layer2.graph.demo import build_demo_graph
+from thoth.layer2.graph.build import build_graph
 from thoth.layer3.answer import ask
 from thoth.layer3.understanding import parse_question
 
@@ -16,7 +16,7 @@ def session():
     ingest_all(s)
     from thoth.evals.runner import seed_recorded_tn_imd
     seed_recorded_tn_imd(s)
-    build_demo_graph(s)
+    build_graph(s)
     yield s
     s.close()
 

@@ -36,7 +36,7 @@ def get_factory():
 
 
 def bootstrap():
-    """Load fixture data + demo graph on first use if the store is empty."""
+    """Bootstrap an empty store per THOTH_BOOTSTRAP_MODE (live|none; default none)."""
     global _bootstrapped
     if _bootstrapped:
         return
@@ -51,10 +51,10 @@ def bootstrap():
             # mode=none (production default): start empty, operator ingests explicitly
         if latest_version(session) is None:
             try:
-                from thoth.layer2.graph.demo import build_demo_graph
-                build_demo_graph(session)
+                from thoth.layer2.graph.build import build_graph
+                build_graph(session)
             except Exception as e:  # graph build must never block the API
-                print(f"[thoth] demo graph build skipped: {e}")
+                print(f"[thoth] graph build skipped: {e}")
     finally:
         session.close()
 

@@ -87,8 +87,8 @@ def run_suite(build_graph: bool = True, golden_path: str = "evals/golden_questio
         ingest_all(session)  # production defaults: no synthetic fixture
         seed_recorded_tn_imd(session)  # real IMD TN aggregation recorded 2026-12-11 (NWIC chunks)
         if build_graph:
-            from thoth.layer2.graph.demo import build_demo_graph
-            build_demo_graph(session)
+            from thoth.layer2.graph.build import build_graph
+            build_graph(session)
         results = []
         for case in data["questions"]:
             ctx = dict(case.get("context") or {})

@@ -15,7 +15,7 @@ def client():
     from thoth.canonical.store import session_factory as _sf
     from thoth.layer1.cli import ingest_all as _ingest
     from thoth.evals.runner import seed_recorded_tn_imd as _seed_tn
-    from thoth.layer2.graph.demo import build_demo_graph as _build_graph
+    from thoth.layer2.graph.build import build_graph as _build_graph
     _s = _sf()()
     try:
         _ingest(_s)

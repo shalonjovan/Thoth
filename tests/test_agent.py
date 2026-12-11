@@ -54,8 +54,8 @@ def session():
     factory = session_factory("sqlite://")
     s = factory()
     ingest_all(s)
-    from thoth.layer2.graph.demo import build_demo_graph
-    build_demo_graph(s)
+    from thoth.layer2.graph.build import build_graph
+    build_graph(s)
     yield s
     s.close()
 
