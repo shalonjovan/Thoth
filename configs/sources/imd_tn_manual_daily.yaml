@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "India Meteorological Department / Tamil Nadu SW GW Dept (via NWIC)"
+source_name: "IMD Tamil Nadu manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in) — IMD/TN SW GW daily rainfall"
+trust_status: approved
+dataset_code: imd_rainfall_tn_monthly
+dataset_title: "IMD rainfall, Tamil Nadu monthly (from manual daily stations)"
+description: "Real historical IMD/TN-SW-GW daily rainfall aggregated station->state monthly (sum per station-month, mean across stations). Chunk URLs verified live via NWIC CKAN API 2026-12-11 (package 08e42783). Covers 2015 onwards."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Tamil Nadu"
+  since: "2015-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/08e42783-ba4b-4418-89dc-2222f8749df8/resource/838bc712-4e59-4886-908c-d88ce2190be2/download/rainfall_man_daily_2015_2019.csv"
+    - "https://nwdp.nwic.gov.in/dataset/08e42783-ba4b-4418-89dc-2222f8749df8/resource/6f9c4b4f-e68b-4863-b17e-585bca1c90bc/download/rainfall_man_daily_2020_2024.csv"
+    - "https://nwdp.nwic.gov.in/dataset/08e42783-ba4b-4418-89dc-2222f8749df8/resource/973b5220-5327-4a90-a276-2ce0904f5674/download/rainfall_man_daily_2025_2026.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 3500}}

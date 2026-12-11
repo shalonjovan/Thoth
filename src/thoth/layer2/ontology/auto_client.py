@@ -98,11 +98,8 @@ class AutoOntologyClient:
     def semantic_status(self) -> dict:
         return self._get_json("/api/semantic-compilation/status")
 
-    def trigger_compilation(self) -> dict:
-        """Ask the ingestion service to run semantic compilation now (202).
-        The frontend gateway does not proxy this POST (404 verified live);
-        the backend port (:3001) accepts it. Fall back to the backend
-        base (same host, port 3001) when the gateway returns 404."""
+    def _post_fallback(self, path: str) -> dict:
+        """POST with backend-port fallback (frontend gateway 404s some POSTs)."""
         bases = [self.base_url]
         try:
             from urllib.parse import urlparse, urlunparse
@@ -113,9 +110,8 @@ class AutoOntologyClient:
             pass
         last_err = None
         for base in bases:
-            req = urllib.request.Request(
-                f"{base}/api/semantic-compilation/trigger",
-                data=b"", headers={"Content-Type": "application/json"}, method="POST")
+            req = urllib.request.Request(f"{base}{path}", data=b"",
+                                         headers={"Content-Type": "application/json"}, method="POST")
             try:
                 opener = self._opener if base == self.base_url else urllib.request.build_opener()
                 with opener.open(req, timeout=60) as r:
@@ -123,22 +119,20 @@ class AutoOntologyClient:
             except Exception as e:
                 last_err = e
                 continue
-        raise AutoOntologyUnavailable(f"compilation trigger failed: {last_err}") from last_err
+        raise AutoOntologyUnavailable(f"POST {path} failed: {last_err}") from last_err
+
+    def trigger_compilation(self) -> dict:
+        """Ask the ingestion service to run semantic compilation now (202)."""
+        return self._post_fallback("/api/semantic-compilation/trigger")
 
     def reset_compilation(self, database_name: str | None = None) -> dict:
         """Delete + rebuild the semantic layer (destructive to embeddings;
         operator-invoked only). POST /api/semantic-compilation/reset."""
         self._login()
-        url = f"{self.base_url}/api/semantic-compilation/reset"
+        path = "/api/semantic-compilation/reset"
         if database_name:
-            url += f"?database_name={database_name}"
-        req = urllib.request.Request(url, data=b"", headers={"Content-Type": "application/json"},
-                                     method="POST")
-        try:
-            with self._opener.open(req, timeout=60) as r:
-                return json.loads(r.read().decode("utf-8"))
-        except Exception as e:
-            raise AutoOntologyUnavailable(f"compilation reset failed: {e}") from e
+            path += f"?database_name={database_name}"
+        return self._post_fallback(path)
 
     def wait_until_calculated(self, timeout_s: float = 900.0, poll_s: float = 10.0) -> dict:
         """Poll status until calculated and not running (or timeout)."""

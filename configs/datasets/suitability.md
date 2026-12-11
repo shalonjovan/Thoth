@@ -8,7 +8,7 @@ and usable; `CANDIDATE` = registry spec exists, endpoint/access unverified;
 |---|---|---|---|---|
 | CPI (base 2024=100) | MoSPI eSankhyiki | INCLUDED | monthly; country+states; rural/urban/combined; division→item | Factual anchor for inflation. YoY null for 2025 on this base series (absent ≠ 0). Oct-2026 provisional. |
 | Rainfall (monthly) | — (synthetic) | FIXTURE | monthly; All India | Deterministic seed-42 fixture demonstrating connector + compatibility + causal pipeline. **Never cite as official.** |
-| RBI DBIE macro/financial | RBI | CANDIDATE (`rbi_dbie_macro`) | mixed; country | Interest/exchange/credit context. Verify endpoint, series codes, licence. Mixed frequencies must be aligned per series. |
+| RBI DBIE macro/financial | RBI | **INCLUDED** (`rbi_economic_indicators`, see update below) | monthly; country | Verified live via RBIH data API 2026-12-11 |
 | IMD rainfall (official) | IMD | CANDIDATE (`imd_rainfall`) | daily; grid/station | Would replace the fixture for real weather tests. Grid→district mapping needs an explicit, recorded aggregation. |
 | AGMARKNET mandi prices | AGMARKNET | CANDIDATE (`agmarknet_mandi`) | daily; market | Commodity supply/price signals for food CPI. Needs explicit daily→monthly aggregation with coverage. |
 
@@ -35,3 +35,13 @@ in `external_observation`, never merged into official observations.
 Known limit: without Jev semantic gating, price-list pages can form
 spurious clusters around individual model prices; the average-stating
 bonus and spread checks mitigate but do not eliminate this.
+
+## Update 2026-12-11 (production hardening)
+
+| Dataset | Decision now | Evidence |
+|---|---|---|
+| IMD rainfall, Tamil Nadu (manual daily stations) | **INCLUDED** (`imd_rainfall_tn_monthly`, 138 months 2015-01..2026-06) | NWIC CKAN package `08e42783` chunks 2015-2019/2020-2024/2025-2026 downloaded and aggregated live (244MB → station-month sums → state mean); snapshot manifest in ingestion lineage |
+| IMD rainfall, national (district daily file) | **INCLUDED** (`imd_rainfall_state_monthly`, Aug-2026→present, grows monthly) | NWIC CKAN `rainfall-daily-imd` verified live; historical national monthly exists only as per-state telemetry packages (36+ packages, fragmented schemas) or mausam.imd.gov.in registration-gated district monthly CSV — backfill via those routes when credentials/accounts available |
+| RBI selected economic indicators | **INCLUDED** (`rbi_economic_indicators`, 1,214 obs, 37 indicators, Jan-2024→Sep-2026) | RBIH read-only data API `data-api.dbie.rbihub.in` verified live (paginated wide table unpivoted; % groups → percent units) |
+| AGMARKNET mandi prices | **DISABLED — evidence recorded** | data.gov.in catalog has the dataset, but its API requires a registered data.gov.in API key (no key available in this environment); NWIC CKAN search `agmarknet` = 0 packages. Spec stays disabled until a key is provisioned — never guessed |
+| Synthetic rainfall fixture | **REMOVED from live/production DBs** | Kept only as an explicit test-seeding spec (`trust_status: fixture`, skipped by default ingest); golden complementary cases now use recorded real IMD TN values |

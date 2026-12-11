@@ -343,12 +343,12 @@
     {
       "id": "rainfall_oct2025",
       "group": "complementary",
-      "question": "What was rainfall in India in October 2025?",
+      "question": "What was rainfall in Tamil Nadu in January 2025?",
       "expected_status": [
         "ANSWERED"
       ],
       "expected_values": [
-        53.5
+        17.8
       ],
       "expected_contains": [
         "Rainfall"
@@ -357,12 +357,12 @@
     {
       "id": "rain_jul2025",
       "group": "complementary",
-      "question": "How much rain fell in All India in July 2025?",
+      "question": "How much rain fell in Tamil Nadu in July 2025?",
       "expected_status": [
         "ANSWERED"
       ],
       "expected_values": [
-        340.9
+        59.0
       ],
       "expected_contains": [
         "Rainfall"

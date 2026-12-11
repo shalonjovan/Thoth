@@ -1,20 +1,20 @@
 spec_version: "1.0"
 source_code: rbi
-organisation: "Reserve Bank of India"
-source_name: "RBI Database on Indian Economy (DBIE)"
-url: ""
-access_method: api
-licence: "Verify DBIE terms of use before redistribution"
-trust_status: unverified
-dataset_code: rbi_dbie_macro
-dataset_title: "RBI macro-financial series (rates, exchange rates, credit)"
-description: "CANDIDATE complementary source (handbook §25). Endpoint UNVERIFIED: confirm the current DBIE access method, series codes, frequency and licence at the source, then fill endpoint/validation before enabling. Series have mixed frequencies — align per-series, never assume monthly."
+organisation: "Reserve Bank of India (via RBIH DBIE data API)"
+source_name: "RBI DBIE selected economic indicators (monthly)"
+url: "https://data.rbi.org.in"
+access_method: rbi_dbie
+licence: "RBI DBIE / RBIH open data API (data-api.dbie.rbihub.in) — public read-only"
+trust_status: approved
+dataset_code: rbi_economic_indicators
+dataset_title: "RBI selected economic indicators (monthly, % change/rates)"
+description: "Real RBI DBIE monthly indicators unpivoted long (verified live 2026-12-11 via data-api.dbie.rbihub.in table financial_sector.r41_select_economic_indicators)."
 domain: finance
-frequency: mixed
+frequency: monthly
 geography_level: country
-update_schedule: "per-series release calendar (verify)"
-endpoint: ""
+update_schedule: "monthly RBI bulletin"
+endpoint: "https://data-api.dbie.rbihub.in/api/tables/financial_sector/r41_select_economic_indicators/rows"
 method: GET
-params: {}
+params: {since: "2024-01"}
 official: true
 validation: []

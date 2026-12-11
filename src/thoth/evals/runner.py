@@ -60,11 +60,32 @@ def score_case(case: dict, result: dict) -> dict:
             "pass": not issues, "issues": issues}
 
 
+def seed_recorded_tn_imd(session) -> None:
+    """Seed the recorded REAL IMD Tamil Nadu monthly aggregation
+    (tests/fixtures/imd_tn_monthly_recorded.csv, derived live from NWIC
+    manual-daily chunks 2015-2026) into imd_rainfall_tn_monthly."""
+    from thoth.layer1.connectors.manual_csv import ManualCsvConnector
+    from thoth.layer1.ingestion import IngestionService
+    from thoth.registry.spec import SourceSpec
+    spec = SourceSpec(
+        source_code="imd", organisation="IMD via NWIC (recorded aggregation)",
+        source_name="IMD Tamil Nadu manual daily (recorded monthly aggregation)",
+        access_method="manual", trust_status="approved",
+        dataset_code="imd_rainfall_tn_monthly",
+        dataset_title="IMD rainfall, Tamil Nadu monthly (recorded from NWIC chunks)",
+        domain="weather", frequency="monthly", geography_level="state",
+        endpoint="tests/fixtures/imd_tn_monthly_recorded.csv",
+        official=True, required_measures=["RAINFALL_MM"],
+        indicator_units={"RAINFALL_MM": "mm"})
+    IngestionService(session, raw_dir="data/raw").run(spec, ManualCsvConnector())
+
+
 def run_suite(build_graph: bool = True, golden_path: str = "evals/golden_questions.json", agent: bool = False) -> dict:
     data = json.loads(Path(golden_path).read_text())
     session = session_factory("sqlite://")()
     try:
-        ingest_all(session, include_fixture=True)  # golden complementary cases use the labelled fixture
+        ingest_all(session)  # production defaults: no synthetic fixture
+        seed_recorded_tn_imd(session)  # real IMD TN aggregation recorded 2026-12-11 (NWIC chunks)
         if build_graph:
             from thoth.layer2.graph.demo import build_demo_graph
             build_demo_graph(session)

@@ -35,7 +35,7 @@ def test_refresh_due_logic(session):
     ev2 = svc.evaluate("mospi_cpi", today=date(2026, 12, 10))
     assert ev2["due"] is True
     # never-loaded dataset -> due with reason
-    ev3 = svc.evaluate("rbi_dbie_macro", today=date(2026, 12, 10))
+    ev3 = svc.evaluate("rbi_economic_indicators", today=date(2026, 12, 10))
     assert ev3["due"] is True
 
 

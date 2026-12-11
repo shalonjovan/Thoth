@@ -14,6 +14,8 @@ def session():
     factory = session_factory("sqlite://")
     s = factory()
     ingest_all(s, include_fixture=True)
+    from thoth.evals.runner import seed_recorded_tn_imd
+    seed_recorded_tn_imd(s)
     build_demo_graph(s)
     yield s
     s.close()

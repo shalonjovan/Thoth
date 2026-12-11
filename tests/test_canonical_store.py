@@ -73,7 +73,7 @@ def test_missing_is_not_zero(session):
 
 def test_source_specs_load_and_reject_secrets():
     specs = load_specs("configs/sources")
-    assert {"mospi_cpi", "demo_rainfall_monthly", "rbi_dbie_macro", "imd_rainfall_state_monthly", "agmarknet_mandi"} <= {s.dataset_code for s in specs}
+    assert {"mospi_cpi", "demo_rainfall_monthly", "rbi_economic_indicators", "imd_rainfall_state_monthly", "agmarknet_mandi"} <= {s.dataset_code for s in specs}
     with pytest.raises(ValueError):
         SourceSpec(source_code="x", organisation="o", source_name="n",
                    dataset_code="d", dataset_title="t", auth_ref_env="Bearer abc123secret")

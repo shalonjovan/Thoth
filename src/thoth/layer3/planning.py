@@ -59,11 +59,14 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
     # when they match a loaded indicator exactly.
     qtext = (parsed.question or "").lower()
     qterms = [w.strip("?.:,") for w in qtext.split() if len(w.strip("?.:,")) > 2]
+    _GEO_TERMS = {"india", "indian", "all", "total"}
     def _ind_score(det: dict) -> int:
         toks = [x.lower() for x in det["code"].replace("_", " ").split()] + \
                [x.lower().strip("(),") for x in det.get("name", "").split()]
         s = 0
         for term in qterms:
+            if term in _GEO_TERMS:
+                continue  # geography words alone must never select a dataset
             if term in det["code"].lower():
                 s += 3
             elif any(tok.startswith(term) or term in tok for tok in toks if len(tok) > 2):
@@ -82,7 +85,7 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
             if best is None or sc > best[0]:
                 best = (sc, c, det["code"])
     prices = [c for c in catalogue if c["domain"] == "prices"]
-    if best and best[0] > 0:
+    if best and best[0] >= 3:  # require a substantive (non-geography) match
         primary, plan.indicator_code = best[1], best[2]
     else:
         primary = next((c for c in prices if _covers(c, parsed.geography_code, parsed.period_start)), None) \
@@ -94,7 +97,16 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
     plan.primary_dataset = primary["dataset_code"] if primary else None
     plan.required_datasets = [plan.primary_dataset] if plan.primary_dataset else []
     if parsed.intent in GRAPH_INTENTS:
-        comp = next((c for c in sorted(catalogue, key=lambda c: (not c["official"], c["dataset_code"]))
+        _pref_domain = "weather" if (primary or {}).get("domain") == "prices" else None
+        def _comp_key(c):
+            # keyword-aware: prefer complementary datasets whose domain/
+            # indicators match the question (e.g. rainfall for food questions)
+            hay = f"{c['domain']} {c['dataset_code']} " + " ".join(
+                d.get("name", "") for d in c.get("indicator_details") or []).lower()
+            score = sum(1 for w in ("rain", "weather", "fuel", "oil", "price", "money", "credit", "rate")
+                        if w in qtext and w in hay)
+            return (not c["official"], 0 if c["domain"] == _pref_domain else 1, -score, c["dataset_code"])
+        comp = next((c for c in sorted(catalogue, key=_comp_key)
                      if c["dataset_code"] != plan.primary_dataset
                      and c["frequency"] == "monthly"
                      and _covers(c, parsed.geography_code, parsed.period_start)), None)
@@ -131,11 +143,17 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
     # absent-topic guard: if no loaded indicator matches the question and
     # the parser found no CPI hint, abstain-by-plan instead of substituting
     # whatever dataset happens to be primary (e.g. GDP/temperature -> CPI).
-    _no_match = (best is None or best[0] == 0) and parsed.indicator is None \
-        and not getattr(parsed, "wants_absolute_price", False) \
-        and parsed.category_code in (None, "GEN") \
-        and not any(k in qtext for k in ("cpi", "inflation", "index")) \
+    _graph_meta = parsed.intent in ("CAUSAL_ANALYSIS", "EXPLANATION") and any(
+        k in qtext for k in ("graph", "evidence", "relationship", "scope", "supported"))
+    _no_match = (
+        (best is None or best[0] == 0)
+        and parsed.indicator is None
+        and not getattr(parsed, "wants_absolute_price", False)
+        and parsed.category_code in (None, "GEN")
+        and not any(k in qtext for k in ("cpi", "inflation", "index"))
         and parsed.intent not in ("METHODOLOGY", "AVAILABILITY", "HIERARCHY", "DATA_QUALITY")
+        and not _graph_meta  # questions ABOUT the graph/evidence are answerable from the loaded graph
+    )
     if _no_match:
         loaded = ", ".join(sorted({c["dataset_code"] for c in catalogue})) or "none"
         inds = ", ".join(sorted({d["code"] for c in catalogue for d in (c.get("indicator_details") or [])})) or "none"

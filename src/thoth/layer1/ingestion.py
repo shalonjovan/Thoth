@@ -78,12 +78,21 @@ class IngestionService:
         s.flush()
         return ds
 
-    def _indicator(self, code: str, spec: SourceSpec | None = None) -> Indicator:
+    def _indicator(self, code: str, spec: SourceSpec | None = None,
+                   unit_override: str | None = None, name_override: str | None = None) -> Indicator:
         s = self.session
         ind = s.scalar(select(Indicator).where(Indicator.code == code))
         if ind is None:
-            default_unit = (spec.indicator_units or {}).get(code, "index_points") if spec else "index_points"
-            name, unit, base, mtype = MEASURE_META.get(code, (code, default_unit, None, "level"))
+            default_unit = unit_override or ((spec.indicator_units or {}).get(code, "index_points") if spec else "index_points")
+            if not s.scalar(select(Unit).where(Unit.code == default_unit)):
+                s.add(Unit(code=default_unit, label=default_unit, dimension=default_unit, symbol=default_unit))
+                s.flush()
+            if code in MEASURE_META:
+                name, unit, base, mtype = MEASURE_META[code]
+                unit = unit_override or unit
+            else:
+                name, unit, base, mtype = (name_override or code.replace("_", " ").title(),
+                                           default_unit, None, "level")
             ind = Indicator(code=code, name=name, unit_code=unit, base_year=base,
                             measurement_type=mtype, source_codes={})
             s.add(ind); s.flush()
@@ -213,7 +222,7 @@ class IngestionService:
             if spec.classification_system and rec.get("category_code"):
                 self._class_node(rec, system=spec.classification_system)
             for mcode, value in (rec.get("measures") or {}).items():
-                ind = self._indicator(mcode, spec)
+                ind = self._indicator(mcode, spec, unit_override=(rec.get('measure_units') or {}).get(mcode), name_override=(rec.get('measure_names') or {}).get(mcode))
                 if value is None:
                     continue  # absent stays absent — never written as zero
                 s.add(Observation(
@@ -229,6 +238,7 @@ class IngestionService:
             parameters={"params": params or {}, "operator": operator,
                         "source_url": result.source_url, "publish": publish},
             assumptions=(f"{getattr(connector, 'transform_note', '')} "
+                         f"sources={getattr(connector, 'source_manifest', None)} "
                          f"raw snapshot sha256:{payload_hash[:16]}; "
                          f"release_status={rel_status.value}; periods {periods[0] if periods else '?'}..{periods[-1] if periods else '?'}; "
                          "no aggregation/interpolation applied")))

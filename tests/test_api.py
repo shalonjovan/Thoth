@@ -66,7 +66,7 @@ def test_discover_and_refresh_endpoints(client):
     assert r.json()["datasets"][0]["dataset_code"] == "mospi_cpi"
     r2 = client.get("/refresh-status")
     codes = {d["dataset"] for d in r2.json()["datasets"]}
-    assert "mospi_cpi" in codes and "rbi_dbie_macro" in codes  # candidates evaluated, not hidden
+    assert "mospi_cpi" in codes and "rbi_economic_indicators" in codes  # candidates evaluated, not hidden
 
 
 def test_releases_and_approval(client):

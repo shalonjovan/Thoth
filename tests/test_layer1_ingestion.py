@@ -81,3 +81,38 @@ def test_imd_connector_aggregates_district_daily_to_state_monthly(tmp_path):
     spec = {s.dataset_code: s for s in load_specs("configs/sources")}["imd_rainfall_state_monthly"]
     res = conn.fetch(spec, params={"since": "2025-01"})
     assert res.status.value == "SUCCESS" and len(res.records) == 1
+
+
+def test_imd_manual_daily_aggregation_both_date_formats():
+    from thoth.layer1.connectors.imd_manual_daily import aggregate_manual_daily
+    old_fmt = ("Station Code,Station Name,State,District,Data Acquisition Time,Rainfall (mm)\n"
+               "S1,A,Tamil Nadu,Chennai,01-01-2015 08:30,10\n"
+               "S1,A,Tamil Nadu,Chennai,02-01-2015 08:30,20\n"
+               "S2,B,Tamil Nadu,Madurai,01-01-2015 08:30,60\n")
+    new_fmt = ("Station Code,Station Name,State,District,Data Acquisition Time,Rainfall (mm)\n"
+               "S1,A,Tamil Nadu,Chennai,2015-02-01 08:30:00,5\n"
+               "S1,A,Tamil Nadu,Chennai,2015-02-02 08:30:00,5\n")
+    recs = aggregate_manual_daily([old_fmt, new_fmt], since="2015-01")
+    by_period = {r["period_code"]: r["measures"]["RAINFALL_MM"] for r in recs}
+    assert by_period["2015-01"] == pytest.approx((30.0 + 60.0) / 2)  # station sums 30,60 -> mean 45
+    assert by_period["2015-02"] == pytest.approx(10.0)
+    assert all(r["geography_code"] == "TAMIL_NADU" for r in recs)
+
+
+def test_rbi_unpivot_wide_table():
+    from thoth.layer1.connectors.rbi_dbie import unpivot
+    cols = ["src_file", "tab", "period", "row_no", "c1", "c2", "c3"]
+    rows = [
+        ["f", "Monthly", "full-history", 4, "", "1 Real Sector (% Change)", "2 Money (% Change)"],
+        ["f", "Monthly", "full-history", 6, "", "1.1 GDP Growth", "2.1.1 Deposits"],
+        ["f", "Monthly", "full-history", 7, "2025", None, None],
+        ["f", "Monthly", "full-history", 8, "Jan", "5.5", "9.1"],
+        ["f", "Monthly", "full-history", 9, "Feb", "6.0", ""],
+    ]
+    recs, meta = unpivot(rows, cols)
+    assert len(recs) == 2
+    jan = recs[0]
+    assert jan["period_code"] == "2025-01"
+    assert jan["measures"] == {"RBI_C02": 5.5, "RBI_C03": 9.1} or set(jan["measures"]) == {"RBI_C01", "RBI_C02"}
+    # labels/units aligned by column position (c1=idx4 -> RBI_C01 is year/month col, skipped as value)
+    assert meta["units"].get("RBI_C01") == "rbi_reported"

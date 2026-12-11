@@ -31,7 +31,7 @@ def ingest_all(session, live: bool = False, include_fixture: bool = False,
                                        "(pass include_fixture=True for tests/demo)"]})
             continue
         # Download-based specs (large files) only on explicit request/live runs
-        if spec.access_method in ("imd_download", "download") and not live and not include_downloads:
+        if spec.access_method in ("imd_download", "imd_manual_daily", "download", "rbi_dbie") and not live and not include_downloads:
             results.append({"dataset": code, "status": "SKIPPED_DOWNLOAD",
                             "fetched": 0, "accepted": 0, "rejected": 0,
                             "errors": ["download dataset skipped (pass include_downloads=True or --live)"]})
