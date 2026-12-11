@@ -8,7 +8,7 @@ COPY src ./src
 COPY configs ./configs
 COPY evals ./evals
 
-RUN pip install --no-cache-dir . && useradd --create-home --uid 10001 thoth \
+RUN pip install --no-cache-dir ".[postgres,deploy]" && useradd --create-home --uid 10001 thoth \
     && mkdir -p /app/data && chown -R thoth:thoth /app
 USER thoth
 
