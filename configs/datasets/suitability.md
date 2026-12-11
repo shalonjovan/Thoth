@@ -78,3 +78,17 @@ tests/evals seed only recorded real IMD TN data.
 | Andaman & Nicobar | **COVERED (current season)** via national district file (`imd_rainfall_state_monthly`, Aug-2026+) | NWIC CKAN searches 2026-12-11 (`Andaman rainfall`, `Andaman telemetry rainfall`): no rainfall package exists (only groundwater CGWB); national file covers it from Aug-2026 |
 | Ladakh | **COVERED (current season)** via national file | CKAN searches (`Ladakh rainfall`, `Ladakh telemetry rainfall`, `Leh rainfall data`): no Ladakh rainfall package (only groundwater); national file covers Aug-2026+ |
 | Lakshadweep | **COVERED (current season)** via national file | CKAN searches (`Lakshadweep rainfall`, `Lakshadweep telemetry rainfall`): no rainfall package (only water-quality CPCB); national file covers Aug-2026+ |
+
+## Update 2026-12-11 (UT gridded decision)
+
+- **Andaman & Nicobar + Lakshadweep: INCLUDED via IMD Pune 0.25° gridded**
+  (`imd_rainfall_*_gridded_monthly`, 120 months 2015-2024, bounding-box
+  areal means, ocean-inclusive, method labelled per record). Jul-2023
+  sanity: Andaman 380.8mm (Port Blair normal ~350mm), Lakshadweep 271.8mm
+  (Minicoy normal ~250mm) — representative.
+- **Ladakh: gridded bounding-box REJECTED after live evidence** — Leh grid
+  cell is UNDEF (-999) in the IMD product and box means are dominated by
+  wet non-Ladakh fringe cells (473mm "July" vs Leh's ~15mm normal).
+  Dataset deleted from DB, spec removed. Ladakh coverage = national
+  district file (Aug-2026+, station-based). No NWIC station package for
+  Ladakh exists (CKAN probes 2026-12-11: only groundwater packages).

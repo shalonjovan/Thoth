@@ -1,0 +1,23 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "India Meteorological Department (Pune, CMG)"
+source_name: "IMD 0.25deg gridded daily rainfall (Pune binary)"
+url: "https://imdpune.gov.in/cmpg/Griddata/Rainfall_25_Bin.html"
+access_method: imd_gridded
+licence: "IMD Pune gridded product (Pai et al. 2014); bounding-box areal aggregation recorded per record"
+trust_status: approved
+dataset_code: imd_rainfall_andaman_and_nicobar_islands_gridded_monthly
+dataset_title: "IMD gridded rainfall, AndamanAndNicobar monthly (bounding-box areal estimate)"
+description: "Real IMD Pune 0.25deg daily gridded rainfall aggregated to UT bounding-box monthly areal means (ocean-inclusive box; method labelled per record). No station-package exists for this UT on NWIC (CKAN probes 2026-12-11)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "yearly files on ingest"
+endpoint: "https://imdpune.gov.in/cmpg/Griddata/rainfall.php"
+method: POST
+params: {geography: "ANDAMAN_AND_NICOBAR_ISLANDS", years: [2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024], since: "2015-01"}
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

@@ -139,3 +139,21 @@ def test_national_geo_variant_aliases():
     assert _geo_code("CHHATISGARH") == "CHHATTISGARH"
     assert _geo_code("TAMILNADU") == "TAMIL_NADU"
     assert _geo_code("ANDAMAN & NICOBAR") == "ANDAMAN_AND_NICOBAR_ISLANDS"
+
+
+def test_imd_gridded_monthly_means():
+    import struct
+    from thoth.layer1.connectors.imd_gridded import _monthly_means, GRID_NX, GRID_NY
+    # synthetic year: 365 days, all cells 1.0mm except Ladakh box cells 2.0
+    import numpy as _np
+    day_arr = _np.ones((GRID_NX, GRID_NY), dtype="<f4")
+    for i in range(GRID_NX):
+        lon = 66.5 + i * 0.25
+        for j in range(GRID_NY):
+            lat = 6.5 + j * 0.25
+            if 32.3 <= lat <= 37.0 and 74.0 <= lon <= 81.0:
+                day_arr[i, j] = 2.0
+    blob = day_arr.tobytes() * 365  # lon-major per-day records (verified layout)
+    out = _monthly_means(blob, 2023, (32.3, 37.0, 74.0, 81.0))
+    assert out["2023-01"] == 62.0  # 2.0mm/day * 31 days
+    assert out["2023-02"] == 56.0

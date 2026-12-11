@@ -6,9 +6,9 @@ month_code/state_code/sector_code, limit=100, meta_data.totalPages paging.
 
 Two modes:
 - live=True: fetch from the API (opt-in; needs network).
-- live=False: read the recorded API fixture (tests/fixtures/mospi_cpi_fixture.json,
-  recorded live 2026-12-09) so tests/CI are deterministic offline.
-  The production factory (factory.make_connector) defaults to live=True.
+- live=True (production default): fetch from the MoSPI API.
+  live=False (explicit, tests only): read the recorded API fixture
+  (tests/fixtures/mospi_cpi_fixture.json, recorded live 2026-12-09).
 """
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ class MospiCpiConnector(Connector):
     name = "mospi_cpi"
     version = "1.0"
 
-    def __init__(self, fixture_path: str | Path | None = None, live: bool = False,
+    def __init__(self, fixture_path: str | Path | None = None, live: bool = True,
                  http_get=None, sleep=time.sleep, cache_dir: str | Path | None = None):
         self.fixture_path = Path(fixture_path) if fixture_path else (
             Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "mospi_cpi_fixture.json")

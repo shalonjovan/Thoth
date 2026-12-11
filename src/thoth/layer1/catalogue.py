@@ -44,8 +44,11 @@ def _filtered(session: Session, *, dataset_code, indicator_code, geography_code,
 def _latest_per_key(rows):
     """rows: (obs, pub_date, period_code) newest-first -> one obs per logical key."""
     best: dict[tuple, tuple] = {}
+    import json as _json
     for obs, pub, pcode in rows:
-        key = (pcode, obs.category_code, tuple(sorted((obs.dimensions or {}).items())))
+        key = (pcode, obs.category_code,
+               tuple(sorted((k, _json.dumps(v, sort_keys=True, default=str))
+                            for k, v in (obs.dimensions or {}).items())))
         if key not in best:
             best[key] = (obs, pcode)
     return list(best.values())

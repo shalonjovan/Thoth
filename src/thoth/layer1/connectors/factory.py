@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .download_csv import DownloadCsvConnector
 from .imd_manual_daily import ImdManualDailyConnector
+from .imd_gridded import ImdGriddedConnector
 from .imd_rainfall import ImdRainfallConnector
 from .manual_csv import ManualCsvConnector
 from .rbi_dbie import RbiDbieConnector
@@ -19,6 +20,8 @@ def make_connector(spec, *, live: bool = True, cache_dir: str | Path | None = No
         if cache_dir:
             return MospiCpiConnector(cache_dir=cache_dir)
         return MospiCpiConnector(live=live, fixture_path=fixture_path)
+    if method == "imd_gridded":
+        return ImdGriddedConnector()
     if method == "imd_manual_daily":
         return ImdManualDailyConnector()
     if method == "imd_download":

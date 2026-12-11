@@ -44,8 +44,10 @@ def validate_records(records: list[dict], spec) -> ValidationReport:
                     v = measures.get(key)
                     if v is not None and not (rule.params.get("min", -1e18) <= v <= rule.params.get("max", 1e18)):
                         errs.append(f"{fld}={v} outside [{rule.params.get('min')},{rule.params.get('max')}]: {r.get('source_record_id')}")
+        import json as _json
         key = (r.get("geography_code"), r.get("period_code"), r.get("category_code"),
-               tuple(sorted((r.get("dimensions") or {}).items())))
+               tuple(sorted((k, _json.dumps(v, sort_keys=True, default=str))
+                            for k, v in (r.get("dimensions") or {}).items())))
         if key in grain:
             errs.append(f"duplicate grain key: {key}")
         grain.add(key)

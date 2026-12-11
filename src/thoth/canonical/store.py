@@ -72,8 +72,10 @@ def latest_observations(session: Session, *, dataset_code: str | None = None) ->
     for obs, rel in rows:
         if rel.state not in (PublicationState.published, PublicationState.approved):
             continue  # staged/quarantined releases are not in the current view until approved
+        import json as _json
         key = (obs.indicator_id, obs.geography_id, obs.period_id, obs.category_code,
-               tuple(sorted((obs.dimensions or {}).items())))
+               tuple(sorted((k, _json.dumps(v, sort_keys=True, default=str))
+                            for k, v in (obs.dimensions or {}).items())))
         r = (rel.publication_date or date.min, rel.release_status.value == "final")
         if key not in rank or r >= rank[key]:
             rank[key] = r
