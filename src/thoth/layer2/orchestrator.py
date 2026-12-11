@@ -132,7 +132,12 @@ class SemanticOrchestrator:
                 meta_all.update(meta)
                 if len(smap) < 2:
                     continue
-                r = run_and_persist(session, smap, expert_constraints=expert, geography=geo)
+                _pf = None
+                if focus:
+                    _fv = {v for v, ds in meta.items() if ds == focus}
+                    _pf = (lambda a, b, _fv=_fv: a in _fv or b in _fv)
+                r = run_and_persist(session, smap, expert_constraints=expert, geography=geo,
+                                    pair_filter=_pf)
                 runs.append({"geography": geo, "run_id": r["run_id"],
                              "artifacts": len(r["artifacts"]), "rejected": len(r["rejected"])})
                 merged_arts.extend(r["artifacts"])
@@ -146,15 +151,7 @@ class SemanticOrchestrator:
             result = {**primary_result, "artifacts": merged_arts, "rejected": merged_rej,
                       "runs": runs}
             if focus:
-                focus_vars = {v for v, ds in meta_all.items() if ds == focus}
-                arts = []
-                for a in result["artifacts"]:
-                    src = a.source.replace("cpt:variable:", "")
-                    tgt = a.target.replace("cpt:variable:", "")
-                    if src in focus_vars or tgt in focus_vars:
-                        arts.append(a)
-                result = {**result, "artifacts": arts,
-                          "note": f"incremental: filtered to pairs involving {focus} ({sorted(focus_vars)})"}
+                result = {**result, "note": f"incremental: computed only pairs involving {focus} (pair_filter)"}
             trace.append({"step": "causal", "ok": True, "ms": round((time.time() - t0) * 1000),
                           "detail": {"run_id": result["run_id"], "geographies": [r["geography"] for r in runs],
                                      "artifacts": len(result["artifacts"]),

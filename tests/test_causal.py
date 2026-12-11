@@ -170,3 +170,19 @@ def test_discovery_did_identification_produces_estimate():
             if a.source == "cpt:variable:treated_var" and a.target == "cpt:variable:driver"]
     assert ests and ests[0].evidence_assessment.causal_effect.estimated
     assert ests[0].evidence_assessment.causal_effect.identification == "did"
+
+
+def test_pair_filter_computes_only_focus_pairs():
+    import numpy as _np
+    rng = _np.random.default_rng(4)
+    n = 24
+    a = _np.cumprod(1 + rng.normal(0.01, 0.02, n)) * 100
+    b = a * (1 + rng.normal(0, 0.004, n))          # contemporaneous with a
+    c = _np.cumprod(1 + rng.normal(0.01, 0.02, n)) * 100
+    smap = {"focus_a": AlignedSeries("focus_a", PERIODS, a.tolist(), _desc()),
+            "other_b": AlignedSeries("other_b", PERIODS, b.tolist(), _desc()),
+            "other_c": AlignedSeries("other_c", PERIODS, c.tolist(), _desc())}
+    res = discover(smap, pair_filter=lambda x, y: x == "focus_a" or y == "focus_a")
+    # only 2 ordered pairs computed (focus_a->other_b, other_b->focus_a, ...->other_c)
+    assert res["diagnostics"]["n_tests"]["granger_ordered_pairs"] == 4
+    assert all("focus_a" in (art.source + art.target) for art in res["artifacts"])

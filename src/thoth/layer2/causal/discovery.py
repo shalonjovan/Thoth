@@ -77,7 +77,8 @@ def _split_half_sign_stable(x, y, lag=1) -> dict:
 def discover(series_map: dict[str, AlignedSeries], *,
              expert_constraints: dict[tuple[str, str], str] | None = None,
              identification: dict[tuple[str, str], str] | None = None,
-             geography: str = "ALL_INDIA", min_n: int = 12) -> dict:
+             geography: str = "ALL_INDIA", min_n: int = 12,
+             pair_filter=None) -> dict:
     """Returns {run_id, version, artifacts, rejected, diagnostics}."""
     expert = expert_constraints or {}
     ident = identification or {}
@@ -137,7 +138,8 @@ def discover(series_map: dict[str, AlignedSeries], *,
 
     # --- contemporaneous correlations + Granger, with FDR over the run ---
     corr_tests, granger_tests = [], []  # (src,tgt,kind,p,extra)
-    pairs = [(a, b) for a in names for b in names if a != b]
+    pairs = [(a, b) for a in names for b in names if a != b
+             and (pair_filter is None or pair_filter(a, b))]
     for a, b in pairs:
         r, p, n = pearson(trans[a], trans[b])
         corr_tests.append((a, b, p, {"correlation": r, "n": int(n)}))

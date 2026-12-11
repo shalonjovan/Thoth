@@ -45,7 +45,7 @@ def bootstrap():
     try:
         if not catalogue_fn(session):
             from thoth.layer1.cli import ingest_all
-            _mode = os.environ.get("THOTH_BOOTSTRAP_MODE", "fixture").lower()
+            _mode = os.environ.get("THOTH_BOOTSTRAP_MODE", "none").lower()
             if _mode == "live":
                 ingest_all(session, live=True, include_downloads=True)
             elif _mode == "fixture":
