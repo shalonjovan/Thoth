@@ -16,6 +16,7 @@ import re
 import urllib.error
 from datetime import datetime
 
+from thoth.canonical.geographies import BY_CODE
 from thoth.security import guarded_urlopen
 
 from .base import Connector, FetchResult, FetchStatus
@@ -36,9 +37,29 @@ def _parse_day(s: str):
     return None
 
 
+def _station_month_total(pairs: list[tuple]) -> float:
+    """pairs: [(datetime, value)] for one station-month (deduped by timestamp).
+    Cumulative telemetry counters (monotonic series) -> last value;
+    true daily/hourly increments -> sum."""
+    if not pairs:
+        return 0.0
+    pairs = sorted(pairs)
+    vals = [v for _dt, v in pairs]
+    if len(vals) >= 5:
+        ups = sum(1 for a, b in zip(vals, vals[1:]) if b >= a - 1e-9)
+        if ups >= 0.9 * (len(vals) - 1) and vals[-1] > 0:
+            return vals[-1]
+    return sum(vals)
+
+
 def aggregate_manual_daily(csv_texts: list[str], since: str = "2015-01") -> list[dict]:
-    """Pure aggregation over chunk texts (testable without network)."""
-    station_month: dict[tuple[str, str], float] = {}
+    """Pure aggregation over chunk texts (testable without network).
+
+    Per station-month: dedupe retransmitted timestamps, cumulative
+    detection (monotonic -> last), else sum. Station-months >6000mm
+    (physically implausible in India; telemetry glitches) are excluded
+    from the state mean and counted in dimensions."""
+    station_month: dict[tuple[str, str], dict] = {}  # (station,period) -> {dt: val}
     station_state: dict[str, str] = {}
     for text in csv_texts:
         reader = csv.DictReader(io.StringIO(text))
@@ -71,22 +92,34 @@ def aggregate_manual_daily(csv_texts: list[str], since: str = "2015-01") -> list
                 val = float(raw)
             except ValueError:
                 continue
-            station_month[(station, period)] = station_month.get((station, period), 0.0) + val
+            if val < 0 or val > 2000:  # single-report sanity (hourly/daily mm)
+                continue
+            slot = station_month.setdefault((station, period), {})
+            slot[dt] = val  # dedupe retransmissions (last wins)
             station_state[station] = state
+    # group by NORMALIZED geography code (raw state-name variants like
+    # "Dadra..." vs "Daman & Diu" map to one UT geography -> one record)
     by_state_period: dict[tuple[str, str], list[float]] = {}
-    for (station, period), total in station_month.items():
-        by_state_period.setdefault((station_state[station], period), []).append(total)
+    excluded: dict[tuple[str, str], int] = {}
+    for (station, period), slot in station_month.items():
+        total = _station_month_total(sorted(slot.items()))
+        code = _geo_code(station_state[station])
+        if total > 6000:
+            excluded[(code, period)] = excluded.get((code, period), 0) + 1
+            continue
+        by_state_period.setdefault((code, period), []).append(total)
     records = []
-    for (state, period), vals in sorted(by_state_period.items()):
+    for (code, period), vals in sorted(by_state_period.items()):
         if not vals:
             continue
-        code = _geo_code(state)
+        state = BY_CODE.get(code, (None, code.title(), None))[1]
         records.append({
-            "geography_code": code, "geography_name": state.title(),
+            "geography_code": code, "geography_name": state.title() if code not in BY_CODE else BY_CODE[code][1],
             "geography_level": "state", "period_code": period,
             "category_code": "TOTAL", "category_name": "Total", "category_level": "aggregate",
             "dimensions": {"sector": None, "source": "imd_nwic_manual_daily_stations",
-                           "aggregation": "mean_of_station_monthly_totals", "stations": len(vals)},
+                           "aggregation": "mean_of_station_monthly_totals",
+                           "stations": len(vals), "stations_excluded_outlier": excluded.get((code, period), 0)},
             "measures": {"RAINFALL_MM": round(sum(vals) / len(vals), 1)},
             "quality_flags": [],
             "source_record_id": f"imd-manual|{code}|{period}",

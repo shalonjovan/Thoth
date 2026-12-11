@@ -4,13 +4,25 @@ import pytest
 from fastapi.testclient import TestClient
 
 os.environ["THOTH_DATABASE_URL"] = "sqlite:////tmp/opencode/thoth_api_test.db"
-os.environ.setdefault("THOTH_BOOTSTRAP_MODE", "fixture")  # tests seed from recorded fixture
 
 
 @pytest.fixture(scope="session")
 def client():
     import pathlib
     pathlib.Path("/tmp/opencode/thoth_api_test.db").unlink(missing_ok=True)
+    # seed test DB explicitly: recorded MoSPI fixture payload (connector
+    # fixture mode) + recorded real IMD TN aggregation + demo graph build
+    from thoth.canonical.store import session_factory as _sf
+    from thoth.layer1.cli import ingest_all as _ingest
+    from thoth.evals.runner import seed_recorded_tn_imd as _seed_tn
+    from thoth.layer2.graph.demo import build_demo_graph as _build_graph
+    _s = _sf()()
+    try:
+        _ingest(_s)
+        _seed_tn(_s)
+        _build_graph(_s)
+    finally:
+        _s.close()
     from thoth.api.app import app
     with TestClient(app) as c:
         yield c

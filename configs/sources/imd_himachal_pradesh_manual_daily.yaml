@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Himachal Pradesh manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_himachal_pradesh_monthly
+dataset_title: "IMD rainfall, Himachal Pradesh monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Himachal Pradesh"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/ec69fc8e-afda-4555-a393-6ae3535f3061/resource/4cf2d1b9-4e91-4ddd-868b-68e8cf096a04/download/rainfall_manual_hr_himachal-pradesh_hp_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/ec69fc8e-afda-4555-a393-6ae3535f3061/resource/e70c50d8-f50a-4ff1-ad25-b9c0e49b2d73/download/rainfall_manual_hr_himachal_pradesh_hp_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/ec69fc8e-afda-4555-a393-6ae3535f3061/resource/b1e5c617-7e93-43d1-af10-cd06771da6fa/download/rainfall_manual_hr_himachal_pradesh_hp_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

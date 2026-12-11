@@ -53,3 +53,19 @@ bonus and spread checks mitigate but do not eliminate this.
 | IMD Maharashtra manual daily | **INCLUDED** (`imd_rainfall_mh_monthly`, 57 months 2021-01..2026-10) | NWIC CKAN package e562d51d chunks 2021-2025 + 2026-2030 aggregated live in container; sparse source months honestly absent (e.g. Jan-2025 not in source → abstention) |
 | IMD Karnataka manual daily | **INCLUDED** (`imd_rainfall_ka_monthly`, 132 months 2015-01..2025-12) | NWIC CKAN package fde650de chunks 2015-2025 aggregated live in container |
 | AO semantic layer | **RECOMPILED LIVE** | reset deleted layer (133 rows), first compile failed on container DNS (ingestion container restarted → NVIDIA reachable), recompile succeeded (11 terms/122 attrs restored, verified via export) |
+
+## Update 2026-12-11 (all-state IMD onboarding)
+
+29 additional states onboarded via NWIC manual-daily packages (CWC/state
+SW packages verified live via CKAN, state-name filtered chunks ≥2015):
+AP, Arunachal, Assam, Bihar, Chhattisgarh, Goa, Gujarat, Haryana, HP, J&K,
+Jharkhand, Kerala, MP, Manipur, Meghalaya, Mizoram, Nagaland, Delhi,
+Odisha, Puducherry, Punjab, Rajasthan, Sikkim, Telangana, Dadra/Daman-Diu,
+Tripura, UP, Uttarakhand, West Bengal (+ TN/MH/KA earlier = 32 weather
+datasets in container DB). Aggregation hardened after live failures:
+timestamp dedupe, cumulative-counter detection, >6000mm station-month
+outlier exclusion, normalized-geography grouping. **No ≥2015 manual-daily
+package found on NWIC CKAN for: Andaman & Nicobar, Chandigarh, Ladakh,
+Lakshadweep** — those remain unonboarded with this evidence recorded.
+The synthetic demo rainfall fixture spec/dataset has been deleted;
+tests/evals seed only recorded real IMD TN data.

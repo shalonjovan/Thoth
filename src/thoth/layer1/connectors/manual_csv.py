@@ -1,5 +1,5 @@
 """Controlled manual-upload connector (§7.2): reads a declared CSV file
-endpoint from the source spec. Used for the labelled demo rainfall fixture."""
+endpoint from the source spec (recorded-data seeding, manual uploads)."""
 from __future__ import annotations
 
 import csv

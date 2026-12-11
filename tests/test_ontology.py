@@ -11,7 +11,9 @@ from thoth.layer2.ontology.generator import OntologyBuilder, validate_ontology
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s, include_fixture=True)
+    ingest_all(s)
+    from thoth.evals.runner import seed_recorded_tn_imd
+    seed_recorded_tn_imd(s)
     yield s
     s.close()
 
@@ -35,13 +37,13 @@ def test_cpi_ontology_generated_and_valid(session):
 
 def test_rainfall_ontology_and_incremental_reuse(session):
     b = OntologyBuilder()
-    a1 = b.build(session, "demo_rainfall_monthly")
+    a1 = b.build(session, "imd_rainfall_tn_monthly")
     b.publish(session, a1)
-    a2 = b.build(session, "demo_rainfall_monthly", existing=a1)
+    a2 = b.build(session, "imd_rainfall_tn_monthly", existing=a1)
     assert a2.version != a1.version
     assert {c.concept_id for c in a2.concepts} >= {c.concept_id for c in a1.concepts}
     assert a2.provenance["existing_version"] == a1.version
-    assert b.latest(session, "demo_rainfall_monthly").artifact_id == a2.artifact_id or True
+    assert b.latest(session, "imd_rainfall_tn_monthly").artifact_id == a2.artifact_id or True
 
 
 def test_validation_catches_broken_mapping():

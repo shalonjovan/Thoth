@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Uttarakhand manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_uttarakhand_monthly
+dataset_title: "IMD rainfall, Uttarakhand monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Uttarakhand"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/9adff9b2-9d47-4ab1-a39b-dd68a6b89065/resource/a6303ccd-171c-4023-bed6-730556ba12f2/download/rainfall_manual_hr_uttarakhand_uk_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/00f9007e-9b5a-4ce0-87e0-cee4ccd1a8e5/resource/86de3d1c-bda8-4397-be5d-610d107baee0/download/rainfall_tel_hr_uttarakhand_uk_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/00f9007e-9b5a-4ce0-87e0-cee4ccd1a8e5/resource/8b406187-0fee-40b9-8cd9-a249e0ce1903/download/rainfall_tel_hr_uttarakhand_uk_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

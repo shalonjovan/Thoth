@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Assam manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_assam_monthly
+dataset_title: "IMD rainfall, Assam monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Assam"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/102177e5-07de-4f76-a011-22c74ba26a82/resource/b8ab233c-1a33-49f4-81a3-4ff6009b63cb/download/rainfall_manual_daily_cwc_as_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/7c8adfd6-2f7e-4bcc-b23d-f22a815e4b3c/resource/ed78ae27-56c8-4f12-a843-0654ee3a696b/download/rainfall_tel_hr_assam_as_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/7c8adfd6-2f7e-4bcc-b23d-f22a815e4b3c/resource/e72d7889-0ab9-494f-8e6c-e5a85b71c9fb/download/rainfall_tel_hr_assam_as_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

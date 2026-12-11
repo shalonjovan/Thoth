@@ -1,0 +1,28 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Madhya Pradesh manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_madhya_pradesh_monthly
+dataset_title: "IMD rainfall, Madhya Pradesh monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Madhya Pradesh"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/ac5986aa-827f-46e3-bf80-80b4928aa576/resource/51852f93-3ba6-4c09-a1f7-62f479a9aa21/download/rainfall_manual_daily_madhya-pradesh-sw_mp_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/ac5986aa-827f-46e3-bf80-80b4928aa576/resource/e4ab4b4e-7bfd-4f6b-9bc0-66ee0b4735f3/download/rainfall_manual_daily_madhya_pradesh_sw_mp_2021_2025.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

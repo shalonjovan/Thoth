@@ -15,7 +15,9 @@ from thoth.layer2.orchestrator import SemanticOrchestrator
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s, include_fixture=True)
+    ingest_all(s)
+    from thoth.evals.runner import seed_recorded_tn_imd
+    seed_recorded_tn_imd(s)
     yield s
     s.close()
 
@@ -60,7 +62,7 @@ def test_full_run_orchestrates_abc_with_gates(session):
 def test_incremental_run_new_dataset_only(session):
     orch = SemanticOrchestrator(builder=OntologyBuilder(client=_StubAOClient()))
     r1 = orch.run(session, mode="full")
-    r2 = orch.run(session, dataset_code="demo_rainfall_monthly", mode="incremental")
+    r2 = orch.run(session, dataset_code="imd_rainfall_tn_monthly", mode="incremental")
     assert r2["graph_version"] != r1["graph_version"]
     assert r2["status"] == "published", r2["gates"]
     # prior causal edges carried forward (not collapsed): GEN variable still in graph

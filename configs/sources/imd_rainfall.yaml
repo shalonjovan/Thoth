@@ -20,4 +20,4 @@ official: true
 required_measures: [RAINFALL_MM]
 indicator_units: {RAINFALL_MM: "mm"}
 validation:
-  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 3500}}
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

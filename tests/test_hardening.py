@@ -21,7 +21,7 @@ from thoth.registry.spec import load_specs
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s, include_fixture=True)
+    ingest_all(s)
     yield s
     s.close()
 

@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Odisha manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_odisha_monthly
+dataset_title: "IMD rainfall, Odisha monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Odisha"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/69b3ddde-7d36-4e73-9436-7f467ba31ccd/resource/de2d473b-5223-4ab9-974b-a605f6577d11/download/rainfall_manual_daily_odisha_od_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/1cc138cd-8511-45f6-8994-5704bff8b7cb/resource/c73ba1cb-e9e4-47ca-88e6-3623f78bf13c/download/rainfall_tel_hr_odisha_od_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/1cc138cd-8511-45f6-8994-5704bff8b7cb/resource/cd924cf6-444d-424d-bc1e-735b958b53fd/download/rainfall_tel_hr_odisha_od_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

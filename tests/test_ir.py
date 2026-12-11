@@ -13,7 +13,7 @@ from thoth.layer3.understanding import parse_question
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s, include_fixture=True)
+    ingest_all(s)
     from thoth.evals.runner import seed_recorded_tn_imd
     seed_recorded_tn_imd(s)
     build_demo_graph(s)
@@ -119,26 +119,27 @@ def test_prediction_abstains(session):
 
 
 def test_rainfall_question_uses_rainfall_dataset_not_cpi(session):
-    r = ask(session, "What was rainfall in India in October 2025?")
+    r = ask(session, "What was rainfall in Tamil Nadu in January 2025?")
     assert r["status"] == "ANSWERED", r["answer"]
     assert "CPI" not in r["answer"].split(".")[0] or "Rainfall" in r["answer"]
-    assert r["plan"]["primary_dataset"] == "demo_rainfall_monthly"
+    assert "17.80" in r["answer"]  # recorded real IMD TN Jan-2025
+    assert r["plan"]["primary_dataset"] == "imd_rainfall_tn_monthly"
     assert r["plan"]["indicator_code"] == "RAINFALL_MM"
     assert r["evidence_bundle"]["observations"]
 
 
 def test_rain_question_variant(session):
-    r = ask(session, "How much rain fell in All India in July 2025?")
+    r = ask(session, "How much rain fell in Tamil Nadu in July 2025?")
     assert r["status"] == "ANSWERED", r["answer"]
     assert r["plan"]["indicator_code"] == "RAINFALL_MM"
 
 
-def test_food_causal_still_cpi_with_rainfall_factor(session):
+def test_food_causal_still_cpi_with_graph_evidence(session):
     r = ask(session, "Why did food inflation increase between January 2026 and June 2026, and which factors contributed?",
             context={"measurement": "YOY_INFLATION"})
     assert r["status"] == "ANSWERED", r["answer"]
     assert r["plan"]["primary_dataset"] == "mospi_cpi"
-    assert "rainfall" in r["answer"].lower()  # complementary dataset considered generically
+    assert "cannot establish" in r["answer"].lower()  # honest causal caveat retained
 
 
 def _offline(url, timeout=20.0):
@@ -178,7 +179,7 @@ def test_comparison_uses_percentage_points_for_inflation(session):
 
 
 def test_rainfall_trend_uses_mm_not_points(session):
-    r = ask(session, "Show monthly rainfall in India from January 2025 to June 2025")
+    r = ask(session, "Show monthly rainfall in Tamil Nadu from January 2025 to June 2025")
     assert r["status"] == "ANSWERED", r["answer"]
     assert "mm" in r["answer"]
     assert "points" not in r["answer"]
@@ -198,7 +199,7 @@ def test_new_dataset_with_new_unit_is_queryable_generically(tmp_path):
 
     s = session_factory("sqlite://")()
     try:
-        ingest_all(s, include_fixture=True)
+        ingest_all(s)
         # previously this abstained (temperature not loaded) — see guard test
         assert ask(s, "What was temperature in India in July 2025?")["status"] == "ABSTAIN"
         csv_path = tmp_path / "temp.csv"

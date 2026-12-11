@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Tripura manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_tripura_monthly
+dataset_title: "IMD rainfall, Tripura monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Tripura"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/3b2b3516-f115-4c98-a11c-9ee7406147f2/resource/04a1ece9-5598-4b2f-9759-1250e6682763/download/rainfall_manual_daily_cwc_tr_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/2e30862e-7b93-411b-a5ba-6f06576400b6/resource/92440c57-eb5d-4ee3-b121-e2e30e0374d0/download/rainfall_tel_hr_tripura_tr_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/2e30862e-7b93-411b-a5ba-6f06576400b6/resource/dcdaf4a1-08f0-47ec-a7e6-9475825a4957/download/rainfall_tel_hr_tripura_tr_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

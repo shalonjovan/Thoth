@@ -75,7 +75,7 @@ def test_model_unavailable_falls_back_to_deterministic(monkeypatch):
     assert phraser() is None  # no key -> template path, no network attempted
     s = session_factory("sqlite://")()
     try:
-        ingest_all(s, include_fixture=True)
+        ingest_all(s)
         r = ask(s, "What was the CPI inflation for All India, Combined sector, in October 2026?")
         assert r["status"] == "ANSWERED" and "6.09" in r["answer"]
     finally:

@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD The Dadra And Nagar Haveli And Daman And Diu manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_dadra_diu_monthly
+dataset_title: "IMD rainfall, The Dadra And Nagar Haveli And Daman And Diu monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "The Dadra And Nagar Haveli And Daman And Diu"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/3b2b3516-f115-4c98-a11c-9ee7406147f2/resource/a558fa83-3fc2-4696-8b2e-a0715d27d56b/download/rainfall_manual_daily_cwc_dn_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/792f0818-bedf-42ab-a119-dc7002ceb312/resource/463300b2-b601-4883-af14-8f5a65a45dbe/download/rainfall_tel_hr_cwc_dn_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/3b2b3516-f115-4c98-a11c-9ee7406147f2/resource/dddc66b0-1e96-4b83-b800-58a733e8ab67/download/rainfall_manual_daily_cwc_dd_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

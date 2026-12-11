@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Kerala manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_kerala_monthly
+dataset_title: "IMD rainfall, Kerala monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Kerala"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/c379c7dd-755c-4a0d-9de1-236ea29a229d/resource/d04d417e-4a5e-43f4-8bc8-3508eb2a952f/download/rainfall_manual_daily_kerala-sw_kl_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/c379c7dd-755c-4a0d-9de1-236ea29a229d/resource/d175f1f6-cccf-4980-97ab-877650d05074/download/rainfall_manual_daily_kerala_sw_kl_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/c379c7dd-755c-4a0d-9de1-236ea29a229d/resource/0fff6016-6b73-47f9-8b35-077757653104/download/rainfall_manual_daily_kerala_sw_kl_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

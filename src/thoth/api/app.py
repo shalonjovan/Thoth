@@ -1,6 +1,6 @@
 """FastAPI service (§28): catalogue, ingestion, graph, /ask.
 
-Auth: documented header-ready stub (X-Thoth-User); local demo runs open.
+Auth: token middleware when THOTH_API_TOKEN set (X-Thoth-Token); open only when unset (dev).
 Secrets live only in env vars (THOTH_DATABASE_URL, THOTH_LLM_*)."""
 from __future__ import annotations
 
@@ -48,9 +48,7 @@ def bootstrap():
             _mode = os.environ.get("THOTH_BOOTSTRAP_MODE", "none").lower()
             if _mode == "live":
                 ingest_all(session, live=True, include_downloads=True)
-            elif _mode == "fixture":
-                ingest_all(session, include_fixture=True)
-            # mode=none: start empty, operator ingests explicitly
+            # mode=none (production default): start empty, operator ingests explicitly
         if latest_version(session) is None:
             try:
                 from thoth.layer2.graph.demo import build_demo_graph

@@ -1,7 +1,7 @@
 """Semantic Intelligence orchestrator — the specialized agent controlling
 Component A (ontology) -> Component B (causal) -> Component C (unified KG).
 
-This replaces the old demo-script glue with a single control path:
+Single control path for Component A -> B -> C:
   ontology_agent  builds/publishes ontology artifacts per dataset
                   (NVIDIA Auto Ontology when reachable, rules fallback;
                   canonical variable concepts always included)

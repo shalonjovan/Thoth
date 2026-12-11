@@ -1,0 +1,28 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Punjab manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_punjab_monthly
+dataset_title: "IMD rainfall, Punjab monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Punjab"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/ac409559-c53b-4983-8e3d-82fad218a206/resource/1eea558f-0204-42de-b222-f5e7e53e63a9/download/rainfall_manual_hr_punjab-sw_pb_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/1f2e35bc-9dd1-4040-a760-c0a175f593b3/resource/ca854f3a-889c-4f59-9931-f536bf7b9033/download/rainfall_manual_daily_rajasthan_sw_pb_2021_2025.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

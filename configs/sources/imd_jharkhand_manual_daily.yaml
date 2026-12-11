@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Jharkhand manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_jharkhand_monthly
+dataset_title: "IMD rainfall, Jharkhand monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Jharkhand"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/6b3f252f-8798-458c-a72d-ed3040742926/resource/e1dce2db-8c35-47fd-b442-992f5cd309f4/download/rainfall_manual_daily_damodar-valley-corporationdvc_jh_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/cff9eb8a-0b9f-49c9-82e0-b9134c06507f/resource/cd5b5604-0afc-411a-92d8-edcb0fc57418/download/rainfall_tel_hr_jharkhand_jh_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/cff9eb8a-0b9f-49c9-82e0-b9134c06507f/resource/66af33a7-d7d8-4b32-a147-1a45f5e05632/download/rainfall_tel_hr_jharkhand_jh_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

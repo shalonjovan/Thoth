@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Meghalaya manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_meghalaya_monthly
+dataset_title: "IMD rainfall, Meghalaya monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Meghalaya"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/e1ddcc5c-5bc2-4381-ae13-7b4d4002aeb2/resource/47c6b858-0211-4083-958e-e89d77575932/download/rainfall_manual_daily_meghalaya_ml_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/b2871e52-aa81-44a3-94ac-613859d3b401/resource/d7db8c8c-c348-4897-ab27-c7fefc6f603e/download/rainfall_tel_hr_meghalaya_ml_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/b2871e52-aa81-44a3-94ac-613859d3b401/resource/1efb7056-4f70-454d-bb35-d02ec39ec6a7/download/rainfall_tel_hr_meghalaya_ml_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

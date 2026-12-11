@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Sikkim manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_sikkim_monthly
+dataset_title: "IMD rainfall, Sikkim monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Sikkim"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/3b2b3516-f115-4c98-a11c-9ee7406147f2/resource/1189cb4d-1f96-4efb-a194-e66d17012056/download/rainfall_manual_daily_cwc_sk_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/1e1add6e-1b1d-4398-81ad-f55e4758516a/resource/195712a5-6d4a-4863-a743-4379542d8967/download/rainfall_tel_hr_sikkim_sk_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/1e1add6e-1b1d-4398-81ad-f55e4758516a/resource/e68ae7c8-56e4-488f-bcfa-49dcebfdf1a0/download/rainfall_tel_hr_sikkim_sk_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

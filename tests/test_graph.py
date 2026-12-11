@@ -15,7 +15,9 @@ from thoth.layer2.ontology.generator import OntologyBuilder
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s, include_fixture=True)
+    ingest_all(s)
+    from thoth.evals.runner import seed_recorded_tn_imd
+    seed_recorded_tn_imd(s)
     yield s
     s.close()
 
@@ -35,25 +37,18 @@ def _var_series(session, indicator, category, sector="Combined"):
 def _demo_causal(session):
     p1, food = _var_series(session, "CPI_INDEX", "01")
     p2, head = _var_series(session, "CPI_INDEX", "GEN")
-    rain_rows = series(session, dataset_code="demo_rainfall_monthly",
-                       indicator_code="RAINFALL_MM", geography_code="ALL_INDIA",
-                       category_code="TOTAL")
     smap = {
         "CPI_INDEX:01": AlignedSeries("CPI_INDEX:01", p1, food, _desc()),
         "CPI_INDEX:GEN": AlignedSeries("CPI_INDEX:GEN", p2, head, _desc()),
-        "RAINFALL_MM:TOTAL": AlignedSeries("RAINFALL_MM:TOTAL", [r["period_code"] for r in rain_rows],
-                                           [r["value"] for r in rain_rows],
-                                           _desc(unit="mm", measurement_type="rainfall_mm")),
     }
-    names = list(smap)
-    expert = {(names[0], names[1]): "plausible", (names[2], names[0]): "plausible"}
+    expert = {("CPI_INDEX:01", "CPI_INDEX:GEN"): "plausible"}
     return discover(smap, expert_constraints=expert)
 
 
 def test_unified_graph_published_partof_and_causal_coexist(session):
     b = OntologyBuilder()
     ont_cpi = b.build(session, "mospi_cpi"); b.publish(session, ont_cpi)
-    ont_rain = b.build(session, "demo_rainfall_monthly"); b.publish(session, ont_rain)
+    ont_rain = b.build(session, "imd_rainfall_tn_monthly"); b.publish(session, ont_rain)
     res = _demo_causal(session)
     kv = integrate(session, [ont_cpi, ont_rain], res["artifacts"])
     assert kv.version == "kg-v1"
@@ -80,7 +75,7 @@ def test_traversal_paths_carry_evidence_status(session):
 def test_incremental_update_new_dataset_only(session):
     b = OntologyBuilder()
     prior = b.latest(session, "mospi_cpi")
-    kv2 = incremental_update(session, new_ontology=b.latest(session, "demo_rainfall_monthly") or b.build(session, "demo_rainfall_monthly"),
+    kv2 = incremental_update(session, new_ontology=b.latest(session, "imd_rainfall_tn_monthly") or b.build(session, "imd_rainfall_tn_monthly"),
                              prior_ontologies=[prior], causal_artifacts=[])
     assert kv2.version == "kg-v2"
     assert kv2.parent_version == "kg-v1"

@@ -1,0 +1,28 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments via NWIC (Central Water Commission package where applicable)"
+source_name: "IMD Gujarat manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_gujarat_monthly
+dataset_title: "IMD rainfall, Gujarat monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly. Chunks verified live via NWIC CKAN API 2026-12-11 (state-name filtered resources)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Gujarat"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/0ececa4c-c6c5-4870-abfd-17c384a3af6f/resource/c1e063ad-d342-446b-a531-a2d8cdb48416/download/rainfall_manual_hr_gujarat-sw-gw_gj_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/c06ade75-3436-45a9-be6f-3840f2788fdf/resource/9974cc63-1331-435a-a41c-ec08c1d19786/download/rainfall_manual_daily_gujarat_sw_gw_gj_2021_2025.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

@@ -145,7 +145,7 @@ def test_jobs_api_and_worker(client, monkeypatch):
     from thoth import jobs as jobs_mod
     # synchronous execution path (worker thread also runs; run_pending_once is idempotent-safe)
     enq = client.post("/jobs", json={"kind": "semantic",
-                                     "params": {"dataset_code": "demo_rainfall_monthly",
+                                     "params": {"dataset_code": "imd_rainfall_tn_monthly",
                                                 "mode": "incremental", "engine": "rules"}})
     assert enq.status_code == 202, enq.text
     jid = enq.json()["job_id"]

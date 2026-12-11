@@ -10,7 +10,7 @@ from thoth.registry.spec import load_specs
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s, include_fixture=True)
+    ingest_all(s)
     yield s
     s.close()
 
@@ -38,7 +38,8 @@ def test_catalogue_and_series(session):
     cat = {c["dataset_code"]: c for c in catalogue(session)}
     assert cat["mospi_cpi"]["coverage"]["period_start"] == "2025-01"
     assert cat["mospi_cpi"]["coverage"]["period_end"] == "2026-10"
-    assert cat["demo_rainfall_monthly"]["official"] is False  # fixture never masquerades as official
+    # synthetic fixture dataset must NOT be in production catalogue seeding
+    assert "demo_rainfall_monthly" not in cat
     s = series(session, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
                geography_code="ALL_INDIA", category_code="GEN", sector="Combined")
     assert len(s) == 22 and s[0]["period_code"] == "2025-01" and s[-1]["value"] == 110.05
@@ -46,7 +47,7 @@ def test_catalogue_and_series(session):
 
 def test_reingest_is_idempotent_no_new_release(session):
     before = {c["dataset_code"]: c["observations"] for c in catalogue(session)}
-    results = ingest_all(session, include_fixture=True)
+    results = ingest_all(session)
     assert all(r["status"] in ("NO_NEW_RELEASE", "SKIPPED_UNVERIFIED_ENDPOINT", "SKIPPED_DOWNLOAD") for r in results)
     after = {c["dataset_code"]: c["observations"] for c in catalogue(session)}
     assert before == after
@@ -55,7 +56,7 @@ def test_reingest_is_idempotent_no_new_release(session):
 def test_specs_registered():
     specs = {s.dataset_code: s for s in load_specs("configs/sources")}
     assert specs["mospi_cpi"].official is True
-    assert specs["demo_rainfall_monthly"].official is False
+    assert specs["imd_rainfall_state_monthly"].official is True
 
 
 def test_imd_connector_aggregates_district_daily_to_state_monthly(tmp_path):
