@@ -84,7 +84,7 @@ def run_suite(build_graph: bool = True, golden_path: str = "evals/golden_questio
     data = json.loads(Path(golden_path).read_text())
     session = session_factory("sqlite://")()
     try:
-        ingest_all(session)  # production defaults: no synthetic fixture
+        ingest_all(session, live=False)  # production defaults: no synthetic fixture
         seed_recorded_tn_imd(session)  # real IMD TN aggregation recorded 2026-12-11 (NWIC chunks)
         if build_graph:
             from thoth.layer2.graph.build import build_graph

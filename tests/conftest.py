@@ -18,7 +18,7 @@ def client():
     from thoth.layer2.graph.build import build_graph as _build_graph
     _s = _sf()()
     try:
-        _ingest(_s)
+        _ingest(_s, live=False)
         _seed_tn(_s)
         _build_graph(_s)
     finally:

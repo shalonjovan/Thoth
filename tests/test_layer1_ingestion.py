@@ -10,7 +10,7 @@ from thoth.registry.spec import load_specs
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s)
+    ingest_all(s, live=False)
     yield s
     s.close()
 
@@ -47,7 +47,7 @@ def test_catalogue_and_series(session):
 
 def test_reingest_is_idempotent_no_new_release(session):
     before = {c["dataset_code"]: c["observations"] for c in catalogue(session)}
-    results = ingest_all(session)
+    results = ingest_all(session, live=False)
     assert all(r["status"] in ("NO_NEW_RELEASE", "SKIPPED_UNVERIFIED_ENDPOINT", "SKIPPED_DOWNLOAD") for r in results)
     after = {c["dataset_code"]: c["observations"] for c in catalogue(session)}
     assert before == after

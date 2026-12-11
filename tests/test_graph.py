@@ -15,7 +15,7 @@ from thoth.layer2.ontology.generator import OntologyBuilder
 def session():
     factory = session_factory("sqlite://")
     s = factory()
-    ingest_all(s)
+    ingest_all(s, live=False)
     from thoth.evals.runner import seed_recorded_tn_imd
     seed_recorded_tn_imd(s)
     yield s

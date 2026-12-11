@@ -44,7 +44,7 @@ def _trigger():
 @pytest.fixture()
 def session():
     s = session_factory("sqlite://")()
-    ingest_all(s)
+    ingest_all(s, live=False)
     yield s
     s.close()
 
