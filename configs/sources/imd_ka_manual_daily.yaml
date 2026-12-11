@@ -1,0 +1,32 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments (via NWIC)"
+source_name: "IMD Karnataka manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_ka_monthly
+dataset_title: "IMD rainfall, Karnataka monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly (sum per station-month, mean across stations). Chunk URLs verified live via NWIC CKAN API 2026-12-11."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Karnataka"
+  since: "2015-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/fde650de-0c37-4864-972d-6bfcfd5fb200/resource/e67b29b8-1cde-462f-8cfe-99efa9f44812/download/karnataka_rainfall_data_2015_2016.csv"
+    - "https://nwdp.nwic.gov.in/dataset/fde650de-0c37-4864-972d-6bfcfd5fb200/resource/367c3882-b56a-4ef4-bdd6-2cdd85334a5a/download/karnataka_rainfall_data_2017_2018.csv"
+    - "https://nwdp.nwic.gov.in/dataset/fde650de-0c37-4864-972d-6bfcfd5fb200/resource/3fa95caa-4359-4766-9e8f-a86980910db5/download/karnataka_rainfall_data_2019_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/fde650de-0c37-4864-972d-6bfcfd5fb200/resource/53fc54f7-43bf-4b46-bd88-2a421e4ffc61/download/karnataka_rainfall_data_2021_2022.csv"
+    - "https://nwdp.nwic.gov.in/dataset/fde650de-0c37-4864-972d-6bfcfd5fb200/resource/656c5b3a-b6f5-44ee-adeb-710c015037a9/download/karnataka_rainfall_data_2023_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/fde650de-0c37-4864-972d-6bfcfd5fb200/resource/3e875159-28ef-4196-af0e-fafb4540f280/download/karnataka_rainfall_data_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 3500}}

@@ -1,0 +1,28 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / state water departments (via NWIC)"
+source_name: "IMD Maharashtra manual daily rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_mh_monthly
+dataset_title: "IMD rainfall, Maharashtra monthly (from manual daily stations)"
+description: "Real IMD/state manual-daily station rainfall aggregated station->state monthly (sum per station-month, mean across stations). Chunk URLs verified live via NWIC CKAN API 2026-12-11."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Maharashtra"
+  since: "2021-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/e562d51d-78f9-4d53-95e3-faaec7bab7de/resource/f7e3f716-7189-4288-996f-acf9ef139b44/download/rainfall_manual_daily_maharashtra_sw_mh_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/e562d51d-78f9-4d53-95e3-faaec7bab7de/resource/bf90774a-ee31-4ca1-a105-e57137147f59/download/rainfall_manual_daily_maharashtra_sw_mh_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 3500}}

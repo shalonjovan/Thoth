@@ -45,3 +45,11 @@ bonus and spread checks mitigate but do not eliminate this.
 | RBI selected economic indicators | **INCLUDED** (`rbi_economic_indicators`, 1,214 obs, 37 indicators, Jan-2024→Sep-2026) | RBIH read-only data API `data-api.dbie.rbihub.in` verified live (paginated wide table unpivoted; % groups → percent units) |
 | AGMARKNET mandi prices | **DISABLED — evidence recorded** | data.gov.in catalog has the dataset, but its API requires a registered data.gov.in API key (no key available in this environment); NWIC CKAN search `agmarknet` = 0 packages. Spec stays disabled until a key is provisioned — never guessed |
 | Synthetic rainfall fixture | **REMOVED from live/production DBs** | Kept only as an explicit test-seeding spec (`trust_status: fixture`, skipped by default ingest); golden complementary cases now use recorded real IMD TN values |
+
+## Update 2026-12-11 (MH/KA historical IMD + AO recompile)
+
+| Dataset | Decision now | Evidence |
+|---|---|---|
+| IMD Maharashtra manual daily | **INCLUDED** (`imd_rainfall_mh_monthly`, 57 months 2021-01..2026-10) | NWIC CKAN package e562d51d chunks 2021-2025 + 2026-2030 aggregated live in container; sparse source months honestly absent (e.g. Jan-2025 not in source → abstention) |
+| IMD Karnataka manual daily | **INCLUDED** (`imd_rainfall_ka_monthly`, 132 months 2015-01..2025-12) | NWIC CKAN package fde650de chunks 2015-2025 aggregated live in container |
+| AO semantic layer | **RECOMPILED LIVE** | reset deleted layer (133 rows), first compile failed on container DNS (ingestion container restarted → NVIDIA reachable), recompile succeeded (11 terms/122 attrs restored, verified via export) |

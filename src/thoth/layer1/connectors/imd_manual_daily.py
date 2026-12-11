@@ -44,16 +44,23 @@ def aggregate_manual_daily(csv_texts: list[str], since: str = "2015-01") -> list
         reader = csv.DictReader(io.StringIO(text))
         cols = {c.lower(): c for c in (reader.fieldnames or [])}
         rain_col = next((cols[c] for c in cols if "rainfall" in c), None)
-        if not rain_col:
+        date_col = next((cols[c] for c in cols if "date" in c or "time" in c), None)
+        station_col = next((cols[c] for c in cols
+                            if c in ("station code", "station", "location name", "station name")), None)
+        if not rain_col or not date_col:
             continue
         for row in reader:
-            dt = _parse_day(row.get(cols.get("data acquisition time", ""), ""))
+            dt = _parse_day(row.get(date_col, ""))
             if dt is None:
                 continue
             period = dt.strftime("%Y-%m")
             if period < since:
                 continue
-            station = (row.get(cols.get("station code", "")) or row.get(cols.get("station name", "")) or "").strip()
+            station = ((row.get(station_col, "") if station_col else "")
+                       or row.get(cols.get("station name", ""), "")).strip()
+            district = (row.get(cols.get("district", "")) or "").strip()
+            if district and station:
+                station = f"{station}|{district}"
             state = (row.get(cols.get("state", "")) or "").strip()
             if not station or not state:
                 continue

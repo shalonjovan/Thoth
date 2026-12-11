@@ -116,3 +116,18 @@ def test_rbi_unpivot_wide_table():
     assert jan["measures"] == {"RBI_C02": 5.5, "RBI_C03": 9.1} or set(jan["measures"]) == {"RBI_C01", "RBI_C02"}
     # labels/units aligned by column position (c1=idx4 -> RBI_C01 is year/month col, skipped as value)
     assert meta["units"].get("RBI_C01") == "rbi_reported"
+
+
+def test_imd_manual_daily_mh_ka_schemas():
+    from thoth.layer1.connectors.imd_manual_daily import aggregate_manual_daily
+    mh = ("SlNo,Station,State,District,Data Acquisition Time,Manual Daily Rainfall (mm)\n"
+          "1,Adan Dam,Maharashtra,Yavatmal,04-06-2021 08:30,20.2\n"
+          "1,Adan Dam,Maharashtra,Yavatmal,06-06-2021 08:30,14.2\n"
+          "2,Bhandara,Maharashtra,Bhandara,04-06-2021 08:30,10.0\n")
+    ka = ("Station Code,Location Name,State,District,Monitoring Date,Rainfall (MM)\n"
+          "K1,Alur,Karnataka,Hassan,01-01-2015,5\n"
+          "K1,Alur,Karnataka,Hassan,02-01-2015,7\n")
+    recs = aggregate_manual_daily([mh, ka], since="2015-01")
+    by_geo = {r["geography_code"]: r for r in recs}
+    assert by_geo["MAHARASHTRA"]["measures"]["RAINFALL_MM"] == pytest.approx((34.4 + 10.0) / 2)
+    assert by_geo["KARNATAKA"]["measures"]["RAINFALL_MM"] == pytest.approx(12.0)
