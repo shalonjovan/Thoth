@@ -469,6 +469,7 @@ class OntologyBuildRequest(BaseModel):
     dataset_code: str
     engine: str = "auto"       # auto (NVIDIA Auto Ontology) | rules
     fallback: str = "rules"    # rules | raise
+    compile_if_stale: bool = False
 
 
 @app.post("/ontology/build")
@@ -484,7 +485,8 @@ def ontology_build_ep(body: OntologyBuildRequest,
         from thoth.layer2.ontology.generator import OntologyBuilder
         builder = OntologyBuilder()
         try:
-            art = builder.build(s, body.dataset_code, engine=body.engine, fallback=body.fallback)
+            art = builder.build(s, body.dataset_code, engine=body.engine, fallback=body.fallback,
+                                compile_if_stale=body.compile_if_stale)
         except Exception as e:
             return JSONResponse(status_code=502, content={"error": str(e)[:400]})
         builder.publish(s, art)

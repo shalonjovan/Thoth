@@ -115,3 +115,32 @@ def test_live_auto_ontology_export():
     assert dbs, "no catalog databases"
     status = client.semantic_status()
     assert status.get("calculated") is True
+
+
+def test_builder_compile_if_stale_triggers_before_export(session):
+    calls = []
+
+    class _SeqClient(_StubClient):
+        def __init__(self):
+            self._status_calls = 0
+
+        def semantic_status(self):
+            self._status_calls += 1
+            return {"calculated": self._status_calls > 2, "running": False}
+
+        def trigger_compilation(self):
+            calls.append("trigger")
+            return {"status": "accepted"}
+
+        def wait_until_calculated(self, timeout_s=900.0, poll_s=10.0):
+            calls.append("wait")
+            return {"calculated": True, "running": False}
+
+        def export_model(self, db_id):
+            calls.append("export")
+            return _StubClient().export_model(db_id)
+
+    b = OntologyBuilder(client=_SeqClient())
+    art = b.build(session, "mospi_cpi", engine="auto", compile_if_stale=True)
+    assert art.provenance["engine"] == "nvidia-auto-ontology"
+    assert calls[0] == "trigger" and "export" in calls

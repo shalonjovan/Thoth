@@ -47,12 +47,21 @@ class OntologyBuilder:
         return AutoOntologyClient()
 
     def build_auto(self, session: Session, dataset_code: str,
-                   database_name: str | None = None) -> OntologyArtifact:
+                   database_name: str | None = None,
+                   compile_if_stale: bool = False) -> OntologyArtifact:
         """Component A via NVIDIA Auto Ontology: export the compiled
         semantic layer for the mapped catalog database and convert it.
         Raises AutoOntologyUnavailable when the stack is unreachable."""
         from thoth.layer2.ontology.auto_client import AutoOntologyUnavailable
         client = self._client_or_default()
+        if compile_if_stale:
+            _st = client.semantic_status()
+            if not _st.get("calculated") or _st.get("running"):
+                client.trigger_compilation()
+                _st = client.wait_until_calculated()
+            # even when calculated, a running compile is awaited by wait above
+            elif _st.get("running"):
+                _st = client.wait_until_calculated()
         db_name = database_name or {"mospi_cpi": "mospi_ab"}.get(dataset_code, dataset_code)
         db = client.find_database(db_name)
         if db is None:
@@ -74,10 +83,11 @@ class OntologyBuilder:
 
     def build(self, session: Session, dataset_code: str,
               existing: OntologyArtifact | None = None,
-              engine: str = "rules", fallback: str = "raise") -> OntologyArtifact:
+              engine: str = "rules", fallback: str = "raise",
+              compile_if_stale: bool = False) -> OntologyArtifact:
         if engine == "auto":
             try:
-                return self.build_auto(session, dataset_code)
+                return self.build_auto(session, dataset_code, compile_if_stale=compile_if_stale)
             except Exception as e:
                 if fallback != "rules":
                     raise
