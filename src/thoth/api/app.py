@@ -18,6 +18,11 @@ from thoth.layer2.graph.traverse import edges as graph_edges, nodes as graph_nod
 
 app = FastAPI(title="Thoth — AI-First Statistical Intelligence Platform", version="0.1.0")
 
+from fastapi.staticfiles import StaticFiles as _StaticFiles
+_static_dir = Path(__file__).parent / "static"
+if _static_dir.exists():
+    app.mount("/static", _StaticFiles(directory=str(_static_dir)), name="static")
+
 _factory = None
 _bootstrapped = False
 
@@ -40,7 +45,12 @@ def bootstrap():
     try:
         if not catalogue_fn(session):
             from thoth.layer1.cli import ingest_all
-            ingest_all(session)
+            _mode = os.environ.get("THOTH_BOOTSTRAP_MODE", "fixture").lower()
+            if _mode == "live":
+                ingest_all(session, live=True, include_downloads=True)
+            elif _mode == "fixture":
+                ingest_all(session, include_fixture=True)
+            # mode=none: start empty, operator ingests explicitly
         if latest_version(session) is None:
             try:
                 from thoth.layer2.graph.demo import build_demo_graph
@@ -57,7 +67,7 @@ class AskRequest(BaseModel):
 
 
 class IngestRequest(BaseModel):
-    live: bool = False
+    live: bool = True
     publish: bool = True
 
 

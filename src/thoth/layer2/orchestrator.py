@@ -118,7 +118,16 @@ class SemanticOrchestrator:
             # GEN series gets its own causal run (edges carry geography scope)
             merged_arts, merged_rej, runs, meta_all = [], [], [], {}
             primary_result = None
-            for geo in ("ALL_INDIA", "TAMIL_NADU", "MAHARASHTRA"):
+            _env_geos = [g.strip() for g in os.environ.get("THOTH_CAUSAL_GEOGRAPHIES", "").split(",") if g.strip()]
+            if _env_geos:
+                _geo_candidates = _env_geos
+            else:
+                _prim = next((c for c in catalogue_fn(session)
+                              if c["domain"] == "prices"), None)
+                _all_geos = (_prim or {}).get("geographies") or []
+                _geo_candidates = (["ALL_INDIA"] if "ALL_INDIA" in _all_geos else []) + \
+                    [g for g in _all_geos if g != "ALL_INDIA"][:4]
+            for geo in _geo_candidates:
                 smap, expert, g, meta = build_screening_series(session, geography=geo)
                 meta_all.update(meta)
                 if len(smap) < 2:

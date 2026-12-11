@@ -94,8 +94,8 @@ def _execute(job: Job, factory: sessionmaker) -> dict:
             spec = specs[code]
             if not spec.endpoint:
                 raise ValueError(f"dataset {code} has no verified endpoint configured")
-            conn = make_connector(spec, live=bool(p.get("live")))
-            params = {"slices": slices_until(_date.today())} if spec.access_method == "api" and p.get("live") else {}
+            conn = make_connector(spec, live=bool(p.get("live", True)))
+            params = {"slices": slices_until(_date.today())} if spec.access_method == "api" and p.get("live", True) else {}
             run = IngestionService(s, raw_dir="data/raw").run(
                 spec, conn, params=params, operator=p.get("operator", "job"),
                 publish=bool(p.get("publish", True)))

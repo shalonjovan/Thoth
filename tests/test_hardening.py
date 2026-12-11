@@ -56,7 +56,7 @@ def test_staged_release_invisible_until_approved():
         svc = IngestionService(s, raw_dir="/tmp/opencode/thoth_raw_test2")
         from thoth.layer1.connectors.factory import make_connector
         spec = _spec("mospi_cpi")
-        run = svc.run(spec, make_connector(spec), publish=False)
+        run = svc.run(spec, make_connector(spec, live=False), publish=False)
         assert run.status == "SUCCESS"
         assert find_observation(s, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
                                 geography_code="ALL_INDIA", period_code="2026-10",

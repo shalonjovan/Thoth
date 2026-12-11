@@ -10,7 +10,7 @@ from .manual_csv import ManualCsvConnector
 from .mospi_cpi import MospiCpiConnector
 
 
-def make_connector(spec, *, live: bool = False, cache_dir: str | Path | None = None,
+def make_connector(spec, *, live: bool = True, cache_dir: str | Path | None = None,
                    fixture_path: str | Path | None = None):
     method = (spec.access_method or "").lower()
     if method == "api":

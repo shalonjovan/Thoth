@@ -28,7 +28,6 @@ UNITS = {
     "percent": ("Percent", "percent", "%"),
     "mm": ("Millimetres", "length", "mm"),
 }
-from thoth.canonical.constants import PROVISIONAL_PERIODS  # noqa: E402  (single-sourced; catalogue derives live values from releases)
 
 
 def _period(period_code: str) -> TimePeriod:
@@ -188,9 +187,13 @@ class IngestionService:
             return run
 
         periods = sorted({r["period_code"] for r in result.records})
-        rel_status = (ReleaseStatus.provisional if params and params.get("release_status") == "provisional"
-                      else ReleaseStatus.provisional if periods and periods[-1] in PROVISIONAL_PERIODS
-                      else ReleaseStatus.final)
+        # Release-status rule (no hard-coded calendar): the newest month in a
+        # release is provisional unless the source/operator marks the whole
+        # release final via params["release_status"] == "final". Catalogue
+        # derives provisional periods from these flags (reference_period_end).
+        _declared = (params or {}).get("release_status")
+        rel_status = (ReleaseStatus.final if _declared == "final"
+                      else ReleaseStatus.provisional)
         release = DatasetRelease(
             dataset_id=ds.dataset_id,
             source_release_id=f"sha256:{payload_hash[:16]}",

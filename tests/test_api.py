@@ -39,7 +39,11 @@ def test_ingest_idempotent_via_api(client):
 def test_ui_served(client):
     r = client.get("/")
     assert r.status_code == 200 and "Thoth" in r.text
-    assert "Ontology graph" in r.text and "answerText" in r.text
+    assert "Ontology graph" in r.text and "/static/app.js" in r.text
+    js = client.get("/static/app.js")
+    assert js.status_code == 200 and "answerText" in js.text
+    css = client.get("/static/app.css")
+    assert css.status_code == 200 and "badge" in css.text
 
 
 def test_separate_graph_endpoints(client):

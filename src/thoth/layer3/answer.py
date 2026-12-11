@@ -570,7 +570,7 @@ def _deterministic_ask(session: Session, question: str, context: dict | None = N
                                              v2=o2.value_numeric, diff=diff)
             if _pp_text:
                 answer += "\n" + _pp_text
-            bundle_extra = {"observations": [_obs_bundle([{"observation_id": o.observation_id, "period_code": parsed.period_code, "value": o.value_numeric}])[0] for o in (o1, o2)],
+            bundle_extra = {"observations": [_obs_bundle([{"observation_id": o.observation_id, "period_code": parsed.period_code, "value": o.value_numeric}], session)[0] for o in (o1, o2)],
                             "calculations": [f"{o1.value_numeric:.2f} − {o2.value_numeric:.2f} = {diff:.2f}"]}
 
     elif plan.intent == "TREND":

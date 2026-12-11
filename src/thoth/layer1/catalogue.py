@@ -139,10 +139,10 @@ def category_hierarchy(session: Session) -> list[dict]:
 
 def period_release_status(period_code: str, session: Session | None = None,
                           dataset_code: str = "mospi_cpi") -> str:
-    # DB-derived when a session is given (see provisional_periods below);
-    # falls back to the single-sourced constant set otherwise.
-    from thoth.canonical.constants import PROVISIONAL_PERIODS
-    prov = provisional_periods(session, dataset_code) if session is not None else set(PROVISIONAL_PERIODS)
+    # DB-derived from dataset releases (see provisional_periods).
+    if session is None:
+        raise ValueError("period_release_status requires a DB session")
+    prov = provisional_periods(session, dataset_code)
     return "provisional" if period_code in prov else "final"
 
 
@@ -204,9 +204,8 @@ def provisional_periods(session: Session | None = None, dataset_code: str = "mos
     """Provisional periods derived from releases: a release flagged
     provisional applies to its final reference period (the newest month it
     published). Falls back to the single-sourced constant offline."""
-    from thoth.canonical.constants import PROVISIONAL_PERIODS
     if session is None:
-        return set(PROVISIONAL_PERIODS)
+        raise ValueError("provisional_periods requires a DB session (no hard-coded fallback)")
     from thoth.canonical.models import ReleaseStatus
     rows = session.scalars(
         select(DatasetRelease)
@@ -217,7 +216,7 @@ def provisional_periods(session: Session | None = None, dataset_code: str = "mos
     for r in rows:
         if r.reference_period_end:
             out.add(r.reference_period_end.strftime("%Y-%m"))
-    return out or set(PROVISIONAL_PERIODS)
+    return out
 
 
 

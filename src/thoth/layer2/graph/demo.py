@@ -18,3 +18,6 @@ def build_demo_graph(session: Session) -> dict:
             "rejected": result.get("causal_rejected", 0),
             "diagnostics": result.get("causal_diagnostics") or {},
             "trace": result.get("trace") or []}
+
+
+build_graph = build_demo_graph  # production entry name (alias)
