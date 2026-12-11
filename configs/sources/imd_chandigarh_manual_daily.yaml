@@ -1,0 +1,29 @@
+spec_version: "1.0"
+source_code: imd
+organisation: "IMD / Punjab Surface Water Department (via NWIC)"
+source_name: "IMD Chandigarh telemetry hourly rainfall (NWIC CKAN)"
+url: "https://nwdp.nwic.gov.in"
+access_method: imd_manual_daily
+licence: "NWIC open data portal (gov.in)"
+trust_status: approved
+dataset_code: imd_rainfall_chandigarh_monthly
+dataset_title: "IMD rainfall, Chandigarh monthly (from telemetry hourly)"
+description: "Real IMD/Punjab-SW telemetry hourly rainfall aggregated station->UT monthly. Chunk URLs verified live via NWIC CKAN API 2026-12-11 (package 83507a8e)."
+domain: weather
+frequency: monthly
+geography_level: state
+update_schedule: "on ingest of new NWIC chunks"
+endpoint: "https://nwdp.nwic.gov.in"
+method: FILE
+params:
+  state: "Chandigarh"
+  since: "1991-01"
+  urls:
+    - "https://nwdp.nwic.gov.in/dataset/83507a8e-ffc0-46d9-b041-f109248a1f79/resource/881af0c2-a977-4782-9c6a-15487f273162/download/rainfall_tel_hr_punjab-sw_ch_1991_2020.csv"
+    - "https://nwdp.nwic.gov.in/dataset/83507a8e-ffc0-46d9-b041-f109248a1f79/resource/8964fc68-3716-4422-a031-14ad16e21f91/download/rainfall_tel_hr_punjab_sw_ch_2021_2025.csv"
+    - "https://nwdp.nwic.gov.in/dataset/83507a8e-ffc0-46d9-b041-f109248a1f79/resource/033c0be0-e8a6-44cc-ba6e-e927d6184e47/download/rainfall_tel_hr_punjab_sw_ch_2026_2030.csv"
+official: true
+required_measures: [RAINFALL_MM]
+indicator_units: {RAINFALL_MM: "mm"}
+validation:
+  - {name: rainfall_range, kind: range, params: {field: rainfall_mm, min: 0, max: 20000}}

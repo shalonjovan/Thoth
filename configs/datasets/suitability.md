@@ -69,3 +69,12 @@ package found on NWIC CKAN for: Andaman & Nicobar, Chandigarh, Ladakh,
 Lakshadweep** — those remain unonboarded with this evidence recorded.
 The synthetic demo rainfall fixture spec/dataset has been deleted;
 tests/evals seed only recorded real IMD TN data.
+
+## Update 2026-12-11 (remaining UTs)
+
+| UT | Decision now | Evidence |
+|---|---|---|
+| Chandigarh | **INCLUDED** (`imd_rainfall_chandigarh_monthly`, 62 months 2008-01..2026-12 sparse) | Punjab SW telemetry hourly chunks (1991-2020/2021-2025/2026-2030) verified via NWIC CKAN package 83507a8e, aggregated live in container |
+| Andaman & Nicobar | **COVERED (current season)** via national district file (`imd_rainfall_state_monthly`, Aug-2026+) | NWIC CKAN searches 2026-12-11 (`Andaman rainfall`, `Andaman telemetry rainfall`): no rainfall package exists (only groundwater CGWB); national file covers it from Aug-2026 |
+| Ladakh | **COVERED (current season)** via national file | CKAN searches (`Ladakh rainfall`, `Ladakh telemetry rainfall`, `Leh rainfall data`): no Ladakh rainfall package (only groundwater); national file covers Aug-2026+ |
+| Lakshadweep | **COVERED (current season)** via national file | CKAN searches (`Lakshadweep rainfall`, `Lakshadweep telemetry rainfall`): no rainfall package (only water-quality CPCB); national file covers Aug-2026+ |

@@ -30,6 +30,8 @@ transform_note = ("IMD NWIC district daily CSV -> state monthly: last 'Monthly A
 def _geo_code(state_raw: str) -> str:
     s = re.sub(r"[^A-Z0-9]+", "_", (state_raw or "").upper().replace("&", " AND ")).strip("_")
     aliases = {
+        "CHHATISGARH": "CHHATTISGARH",  # source spelling variant in NWIC file
+        "TAMILNADU": "TAMIL_NADU",
         "ANDAMAN_AND_NICOBAR": "ANDAMAN_AND_NICOBAR_ISLANDS",
         "DELHI": "NCT_OF_DELHI",
         "DADRA_AND_NAGAR_HAVELI": "THE_DADRA_AND_NAGAR_HAVELI_AND_DAMAN_AND_DIU",

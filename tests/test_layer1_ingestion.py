@@ -132,3 +132,10 @@ def test_imd_manual_daily_mh_ka_schemas():
     by_geo = {r["geography_code"]: r for r in recs}
     assert by_geo["MAHARASHTRA"]["measures"]["RAINFALL_MM"] == pytest.approx((34.4 + 10.0) / 2)
     assert by_geo["KARNATAKA"]["measures"]["RAINFALL_MM"] == pytest.approx(12.0)
+
+
+def test_national_geo_variant_aliases():
+    from thoth.layer1.connectors.imd_rainfall import _geo_code
+    assert _geo_code("CHHATISGARH") == "CHHATTISGARH"
+    assert _geo_code("TAMILNADU") == "TAMIL_NADU"
+    assert _geo_code("ANDAMAN & NICOBAR") == "ANDAMAN_AND_NICOBAR_ISLANDS"
