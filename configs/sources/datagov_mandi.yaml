@@ -1,0 +1,21 @@
+spec_version: "1.0"
+source_code: datagov
+organisation: "Ministry of Agriculture & Farmers Welfare (Agmarknet) via data.gov.in OGD"
+source_name: "data.gov.in Mandi Prices resource (Current Daily Price of Various Commodities from Various Markets)"
+url: "https://data.gov.in"
+access_method: datagov_mandi
+licence: "OGD Platform India; requires a free registered data.gov.in API key (DATA_GOV_IN_API_KEY in env/.env). Resource is a rolling current-day snapshot (~9k market records/day), not a historical archive — each ingest publishes the snapshot month."
+trust_status: approved
+dataset_code: datagov_mandi_monthly
+dataset_title: "Mandi modal prices by state-commodity-month (₹/kg, mean across markets)"
+description: "Real APMC mandi modal prices (min/max/modal ₹/quintal) from the data.gov.in Agmarknet resource, aggregated per state-commodity-month as the mean market modal price converted to ₹/kg. Verified live 2026-12-14 (9,237 records, arrival_date 13/12/2026)."
+domain: agriculture_prices
+frequency: monthly
+geography_level: state
+update_schedule: "daily source snapshot; monthly aggregation on ingest (snapshot month)"
+endpoint: "https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
+method: GET
+params: {commodities: ["Onion"], since: "2024-01"}
+official: true
+required_measures: []
+validation: []

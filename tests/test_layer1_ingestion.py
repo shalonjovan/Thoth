@@ -358,3 +358,36 @@ def test_partial_load_publishes_succeeded_records_only():
         assert tn is None
     finally:
         s.close()
+
+
+def test_datagov_mandi_connector_aggregates_snapshot_fake_transport():
+    import json as _json
+    import urllib.parse as _up
+    from thoth.layer1.connectors.datagov_mandi import DatagovMandiConnector
+
+    page1 = [
+        {"state": "Tamil Nadu", "district": "X", "market": "M1", "commodity": "Onion",
+         "variety": "Red", "arrival_date": "13/12/2026", "min_price": 4000, "max_price": 6000, "modal_price": 5000},
+        {"state": "Tamil Nadu", "district": "Y", "market": "M2", "commodity": "Onion",
+         "variety": "Red", "arrival_date": "13/12/2026", "min_price": 6000, "max_price": 8000, "modal_price": 7000},
+        {"state": "Tamil Nadu", "district": "Z", "market": "M3", "commodity": "Potato",
+         "variety": "Other", "arrival_date": "13/12/2026", "min_price": 2000, "max_price": 3000, "modal_price": 2500},
+    ]
+
+    def fake_get(url):
+        q = _up.parse_qs(_up.urlparse(url).query)
+        offset = int(q.get("offset", ["0"])[0])
+        if offset == 0:
+            return _json.dumps({"total": 3, "records": page1}).encode()
+        return _json.dumps({"total": 3, "records": []}).encode()
+
+    spec = {s.dataset_code: s for s in load_specs("configs/sources")}["datagov_mandi_monthly"]
+    res = DatagovMandiConnector(http_get=fake_get).fetch(spec, params={"commodities": ["Onion"]})
+    assert res.status.value == "SUCCESS"
+    assert len(res.records) == 1  # Potato filtered out by commodities param
+    rec = res.records[0]
+    assert rec["geography_code"] == "TAMIL_NADU" and rec["period_code"] == "2026-12"
+    # mean modal (5000+7000)/2 = 6000 Rs/qtl -> 60.0 Rs/kg
+    assert rec["measures"]["AGMKT_ONION_MODAL_INR_KG"] == pytest.approx(60.0)
+    assert rec["measure_units"]["AGMKT_ONION_MODAL_INR_KG"] == "inr_per_kg"
+    assert rec["dimensions"]["n_markets"] == 2

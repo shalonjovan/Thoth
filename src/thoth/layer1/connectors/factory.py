@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .agmarknet import AgmarknetConnector
+from .datagov_mandi import DatagovMandiConnector
 from .download_csv import DownloadCsvConnector
 from .imd_manual_daily import ImdManualDailyConnector
 from .imd_gridded import ImdGriddedConnector
@@ -30,6 +31,8 @@ def make_connector(spec, *, live: bool = True, cache_dir: str | Path | None = No
         return ImdManualDailyConnector()
     if method == "imd_download":
         return ImdRainfallConnector()
+    if method == "datagov_mandi":
+        return DatagovMandiConnector()
     if method == "agmarknet_api":
         return AgmarknetConnector()
     if method == "rbi_dbie":
