@@ -53,8 +53,18 @@ def bootstrap():
             from thoth.layer1.cli import ingest_all
             _mode = os.environ.get("THOTH_BOOTSTRAP_MODE", "none").lower()
             if _mode == "live":
-                ingest_all(session, live=True, include_downloads=False,
-                           only_codes={"mospi_cpi"})
+                # Bounded startup: anchor ingest only. One retry if the
+                # catalogue is still empty afterwards (transient upstream
+                # throttling); ingestion is idempotent so this is safe.
+                for _attempt in (1, 2):
+                    results = ingest_all(session, live=True, include_downloads=False,
+                                         only_codes={"mospi_cpi"})
+                    print(f"[thoth] bootstrap ingest attempt {_attempt}: "
+                          f"{[(r['dataset'], r['status']) for r in results if r['status'] != 'SKIPPED_FILTER']}",
+                          flush=True)
+                    if catalogue_fn(session):
+                        break
+                    print("[thoth] bootstrap catalogue still empty; retrying ingest", flush=True)
             # mode=none (production default): start empty, operator ingests explicitly
         if latest_version(session) is None:
             try:

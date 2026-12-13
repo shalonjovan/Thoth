@@ -295,3 +295,30 @@ def test_ingest_all_dataset_filter_skips_others(monkeypatch):
     assert by_code["mospi_cpi"] != "SKIPPED_FILTER"
     assert by_code["imd_rainfall_tn_monthly"] == "SKIPPED_FILTER"
     assert called == ["mospi_cpi"]
+
+
+def test_live_connector_slice_retry_recovers_flaky_slice():
+    import urllib.error as _ue
+    import urllib.parse as _up
+    from thoth.layer1.connectors.mospi_cpi import MospiCpiConnector
+    calls = {"31": 0}
+
+    def flaky_get(url):
+        q = _up.parse_qs(_up.urlparse(url).query)
+        st = q["state_code"][0]
+        if st == "31":
+            calls["31"] += 1
+            if calls["31"] <= 6:  # exhaust the first _fetch_page retry budget
+                raise _ue.HTTPError(url, 500, "boom", {}, None)
+            row = {"state": "Tamil Nadu", "sector": "Combined", "year": 2026,
+                   "month": "October", "code": "GEN", "index": "111.01", "inflation": "7.29"}
+        else:
+            row = {"state": "All India", "sector": "Combined", "year": 2026,
+                   "month": "October", "code": "GEN", "index": "110.05", "inflation": "6.09"}
+        return {"data": [row], "meta_data": {"totalPages": 1}}
+
+    spec = {s.dataset_code: s for s in load_specs("configs/sources")}["mospi_cpi"]
+    conn = MospiCpiConnector(live=True, http_get=flaky_get, sleep=lambda _s: None)
+    res = conn.fetch(spec, params={"slices": [(1, 3, 2026, 10), (31, 3, 2026, 10)]})
+    assert res.status.value == "SUCCESS"
+    assert any(r["geography_code"] == "TAMIL_NADU" for r in res.records)
