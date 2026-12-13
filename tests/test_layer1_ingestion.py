@@ -228,3 +228,70 @@ def test_agmarknet_captcha_gate_maps_to_access_denied():
     res = AgmarknetConnector(http_get=fake_get).fetch(spec, params={"since": "2025-01", "years": [2025]})
     assert res.status.value == "ACCESS_DENIED"
     assert "captcha" in res.errors[0].lower() or "TOKEN" in res.errors[0]
+
+
+def test_live_slices_anchor_covers_assignment_geographies():
+    from thoth.layer1.connectors.mospi_cpi import live_slices
+    anchor = live_slices(broad=False)
+    assert len(anchor) == 44
+    assert {s[0] for s in anchor} == {1, 31}  # All India + Tamil Nadu (state_code 31)
+    assert (31, 3, 2026, 10) in anchor and (1, 3, 2026, 10) in anchor
+    assert all(s[1] == 3 for s in anchor)  # Combined sector
+    broad = live_slices(broad=True)
+    assert len(broad) == 858
+    assert {s[0] for s in broad} >= set(range(1, 38))
+    assert (1, 1, 2026, 10) in broad and (1, 2, 2026, 10) in broad  # AI Rural/Urban
+
+
+def test_live_connector_tn_slice_fake_transport():
+    import urllib.parse as _up
+    from thoth.layer1.connectors.mospi_cpi import MospiCpiConnector
+    rows_by_state = {
+        "1": {"state": "All India", "sector": "Combined", "year": 2026, "month": "October",
+              "code": "GEN", "index": "110.05", "inflation": "6.09"},
+        "31": {"state": "Tamil Nadu", "sector": "Combined", "year": 2026, "month": "October",
+               "code": "GEN", "index": "111.01", "inflation": "7.29"},
+    }
+
+    def fake_get(url):
+        q = _up.parse_qs(_up.urlparse(url).query)
+        row = dict(rows_by_state[q["state_code"][0]])
+        return {"data": [row], "meta_data": {"totalPages": 1}}
+
+    spec = {s.dataset_code: s for s in load_specs("configs/sources")}["mospi_cpi"]
+    conn = MospiCpiConnector(live=True, http_get=fake_get, sleep=lambda _s: None)
+    res = conn.fetch(spec, params={"slices": [(1, 3, 2026, 10), (31, 3, 2026, 10)]})
+    assert res.status.value == "SUCCESS"
+    by_geo = {r["geography_code"]: r for r in res.records}
+    assert by_geo["TAMIL_NADU"]["measures"]["CPI_INDEX"] == pytest.approx(111.01)
+    assert by_geo["ALL_INDIA"]["measures"]["CPI_INDEX"] == pytest.approx(110.05)
+
+
+def test_ingest_all_dataset_filter_skips_others(monkeypatch):
+    import thoth.layer1.cli as cli_mod
+    from thoth.layer1.connectors.base import FetchResult, FetchStatus
+
+    specs = {s.dataset_code: s for s in load_specs("configs/sources")}
+    picked = {k: specs[k] for k in ("mospi_cpi", "imd_rainfall_tn_monthly")}
+    monkeypatch.setattr(cli_mod, "_specs", lambda: dict(picked))
+    called = []
+
+    class _FakeConn:
+        version = "test"
+
+        def fetch(self, spec, params=None):
+            called.append(spec.dataset_code)
+            return FetchResult(FetchStatus.NO_NEW_RELEASE, raw_payload=b"[]", source_url="test")
+
+    import thoth.layer1.connectors.factory as factory_mod
+    monkeypatch.setattr(factory_mod, "make_connector", lambda spec, live=True, **kw: _FakeConn())
+    factory = session_factory("sqlite://")
+    s = factory()
+    try:
+        results = ingest_all(s, live=True, only_codes={"mospi_cpi"})
+    finally:
+        s.close()
+    by_code = {r["dataset"]: r["status"] for r in results}
+    assert by_code["mospi_cpi"] != "SKIPPED_FILTER"
+    assert by_code["imd_rainfall_tn_monthly"] == "SKIPPED_FILTER"
+    assert called == ["mospi_cpi"]

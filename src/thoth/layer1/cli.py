@@ -16,11 +16,17 @@ def _specs():
     return {s.dataset_code: s for s in load_specs("configs/sources")}
 
 
-def ingest_all(session, live: bool = True, include_downloads: bool = False) -> list[dict]:
+def ingest_all(session, live: bool = True, include_downloads: bool = False,
+               only_codes=None, mospi_broad: bool = False) -> list[dict]:
     from thoth.layer1.connectors.factory import make_connector
     svc = IngestionService(session, raw_dir="data/raw")
     results = []
     for code, spec in _specs().items():
+        if only_codes is not None and code not in only_codes:
+            results.append({"dataset": code, "status": "SKIPPED_FILTER",
+                            "fetched": 0, "accepted": 0, "rejected": 0,
+                            "errors": ["excluded by dataset filter"]})
+            continue
         # Download-based specs (large files) only on explicit request/live runs
         if spec.access_method in ("imd_download", "imd_manual_daily", "imd_gridded", "imd_subdivision", "download", "rbi_dbie", "agmarknet_api") and not live and not include_downloads:
             results.append({"dataset": code, "status": "SKIPPED_DOWNLOAD",
@@ -37,8 +43,13 @@ def ingest_all(session, live: bool = True, include_downloads: bool = False) -> l
         conn = make_connector(spec, live=live)
         params = {}
         if live and spec.access_method == "api":
-            params = {"slices": [(1, 3, y, m) for (y, m) in
-                                  [(2025, i) for i in range(1, 13)] + [(2026, i) for i in range(1, 11)]]}
+            if code == "mospi_cpi":
+                # Anchor slices (All India + Tamil Nadu, Combined) by default;
+                # --broad covers all 37 geographies + All India Rural/Urban.
+                params = {"broad": mospi_broad, "workers": 4}
+            else:
+                params = {"slices": [(1, 3, y, m) for (y, m) in
+                                      [(2025, i) for i in range(1, 13)] + [(2026, i) for i in range(1, 11)]]}
         run = svc.run(spec, conn, params=params)
         results.append({"dataset": code, "status": run.status, "fetched": run.fetched,
                         "accepted": run.accepted, "rejected": run.rejected, "errors": run.errors[:5]})
@@ -55,6 +66,11 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="thoth-ingest")
     ap.add_argument("command", choices=["ingest-live", "refresh-check"])
     ap.add_argument("--db", default=None)
+    ap.add_argument("--dataset", action="append", dest="datasets", metavar="CODE",
+                    help="ingest only this dataset_code (repeatable); default: all specs")
+    ap.add_argument("--broad", action="store_true",
+                    help="MoSPI CPI: all 37 geographies x Combined + All India Rural/Urban "
+                         "(default: anchor slices All India + Tamil Nadu x Combined)")
     args = ap.parse_args(argv)
     factory = session_factory(args.db)
     session = factory()
@@ -62,9 +78,11 @@ def main(argv=None) -> int:
         if args.command == "refresh-check":
             print(json.dumps(refresh_check(session), indent=2))
             return 0
-        results = ingest_all(session, live=True, include_downloads=True)
+        results = ingest_all(session, live=True, include_downloads=True,
+                             only_codes=set(args.datasets) if args.datasets else None,
+                             mospi_broad=args.broad)
         print(json.dumps(results, indent=2))
-        return 0 if all(r["status"] in ("SUCCESS", "NO_NEW_RELEASE", "SKIPPED_UNVERIFIED_ENDPOINT", "SKIPPED_DOWNLOAD") for r in results) else 1
+        return 0 if all(r["status"] in ("SUCCESS", "NO_NEW_RELEASE", "SKIPPED_UNVERIFIED_ENDPOINT", "SKIPPED_DOWNLOAD", "SKIPPED_FILTER") for r in results) else 1
     finally:
         session.close()
 

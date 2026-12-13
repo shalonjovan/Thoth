@@ -36,7 +36,13 @@ def get_factory():
 
 
 def bootstrap():
-    """Bootstrap an empty store per THOTH_BOOTSTRAP_MODE (live|none; default none)."""
+    """Bootstrap an empty store per THOTH_BOOTSTRAP_MODE (live|none; default none).
+
+    live = load the MoSPI CPI anchor live from eSankhyiki (All India +
+    Tamil Nadu x Combined, Jan2025-present; reproduces the assignment
+    check values). Full backfills (37-geography CPI, IMD, RBI) are
+    operator-initiated via the CLI / /jobs so startup stays bounded.
+    """
     global _bootstrapped
     if _bootstrapped:
         return
@@ -47,7 +53,8 @@ def bootstrap():
             from thoth.layer1.cli import ingest_all
             _mode = os.environ.get("THOTH_BOOTSTRAP_MODE", "none").lower()
             if _mode == "live":
-                ingest_all(session, live=True, include_downloads=True)
+                ingest_all(session, live=True, include_downloads=False,
+                           only_codes={"mospi_cpi"})
             # mode=none (production default): start empty, operator ingests explicitly
         if latest_version(session) is None:
             try:

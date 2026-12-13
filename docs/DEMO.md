@@ -2,19 +2,32 @@
 
 ## Run it
 
+Docker (one command, bootstraps the CPI anchor live on first start):
+
 ```bash
-pip install -e ".[dev]"
-PYTHONPATH=src python3 -m thoth.layer1.cli ingest-live      # live MoSPI + IMD downloads
-PYTHONPATH=src python3 -m thoth.evals.runner --compare     # golden eval (treatment vs baseline)
-PYTHONPATH=src uvicorn thoth.api.app:app --reload          # http://127.0.0.1:8000 (UI + /ask)
-# live data instead of the recorded fixture:
-PYTHONPATH=src python3 -m thoth.layer1.cli ingest-live
+THOTH_POSTGRES_PASSWORD=thoth-local-dev docker compose up --build -d
+curl http://127.0.0.1:8000/ready
 ```
 
-The API bootstraps itself on startup (fixture ingest + demo graph) if the
-store is empty. Default store: SQLite `thoth.db`; set `THOTH_DATABASE_URL`
-for PostgreSQL. No LLM key is needed for any core path — set
-`THOTH_LLM_API_KEY` + `THOTH_LLM_MODEL` (+ optional `THOTH_LLM_BASE_URL`)
+Local pip alternative:
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e ".[dev]"
+python -m pytest -q
+python -m thoth.layer1.cli ingest-live --dataset mospi_cpi   # live CPI anchor (AI + TN, Combined)
+python -m thoth.evals.runner --compare                       # golden eval (treatment vs baseline)
+uvicorn thoth.api.app:app --port 8000                        # http://127.0.0.1:8000 (UI + /ask)
+```
+
+Production bootstrap (`THOTH_BOOTSTRAP_MODE=live`, the Docker default) loads
+the CPI anchor live from eSankhyiki into an empty store — All India +
+Tamil Nadu × Combined — never the recorded test fixture (fixtures are used
+only by tests/evals with explicit `live=False`). Full backfills
+(37-geography CPI via `--broad`, IMD, RBI) are operator-initiated.
+Default store: SQLite `thoth.db` locally, PostgreSQL under Docker; set
+`THOTH_DATABASE_URL` to switch. No LLM key is needed for any core path —
+set `THOTH_LLM_API_KEY` + `THOTH_LLM_MODEL` (+ optional `THOTH_LLM_BASE_URL`)
 to enable optional phrasing of validated answers only.
 
 ## The two demo questions

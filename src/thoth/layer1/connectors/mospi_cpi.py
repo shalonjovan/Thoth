@@ -26,6 +26,26 @@ from thoth.canonical.geographies import BY_NAME as GEO_CODES
 
 MONTHS = {m: i + 1 for i, m in enumerate(_MN)}
 
+# Live slice coverage. The assignment check values (3 Dec 2026) include
+# Tamil Nadu (state_code 31), so a live ingest of All India alone cannot
+# reproduce them — the anchor set is the minimum live-complete set.
+ANCHOR_MONTHS = [(2025, m) for m in range(1, 13)] + [(2026, m) for m in range(1, 11)]
+ANCHOR_STATES = (1, 31)  # 1 = All India, 31 = Tamil Nadu (verified vs fixture/API)
+
+
+def live_slices(broad: bool = False) -> list[tuple]:
+    """(state_code, sector_code, year, month_code) slices for a live fetch.
+
+    anchor (default): All India + Tamil Nadu x Combined x Jan2025-Oct2026
+    (44 slices, reproduces all four assignment check values live).
+    broad: all 37 geographies x Combined (state_code 1..37, as in
+    scripts/fetch_mospi_broad.py) plus All India Rural/Urban (858 slices).
+    """
+    if broad:
+        return ([(s, 3, y, m) for s in range(1, 38) for (y, m) in ANCHOR_MONTHS]
+                + [(1, sec, y, m) for sec in (1, 2) for (y, m) in ANCHOR_MONTHS])
+    return [(st, 3, y, m) for st in ANCHOR_STATES for (y, m) in ANCHOR_MONTHS]
+
 
 class _PartialLoad(Exception):
     def __init__(self, rows, cause):
@@ -144,14 +164,57 @@ class MospiCpiConnector(Connector):
                 payload = b"\n".join(payloads)
                 source_url = f"cache:{self.cache_dir}"
             elif self.live:
-                slices = params.get("slices")
-                if not slices:
-                    return FetchResult(FetchStatus.SCHEMA_CHANGE,
-                                       errors=["live MoSPI fetch requires params['slices'] "
-                                               "(list of (state_code, sector_code, year, month_code))"])
-                raw_rows = []
-                for (st, sec, y, m) in slices:
-                    raw_rows.extend(self._live_slice(spec, st, sec, y, m))
+                slices = params.get("slices") or live_slices(broad=bool(params.get("broad")))
+                workers = max(1, int(params.get("workers") or 4))
+                rows_by_slice: list[list] = [[] for _ in slices]
+                slice_errors: list[str] = []
+                access_denied = False
+
+                def _one(idx_sl):
+                    idx, (st, sec, y, m) = idx_sl
+                    return idx, self._live_slice(spec, st, sec, y, m)
+
+                if workers > 1 and len(slices) > 1:
+                    import concurrent.futures
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+                        futs = {ex.submit(_one, (i, sl)): i for i, sl in enumerate(slices)}
+                        for fut in concurrent.futures.as_completed(futs):
+                            i = futs[fut]
+                            try:
+                                _, rows = fut.result()
+                                rows_by_slice[i] = rows
+                            except _PartialLoad as e:
+                                rows_by_slice[i] = e.rows
+                                slice_errors.append(f"slice {slices[i]}: {e}")
+                            except PermissionError as e:
+                                access_denied = True
+                                slice_errors.append(f"slice {slices[i]}: {e}")
+                            except Exception as e:
+                                slice_errors.append(f"slice {slices[i]}: {e}")
+                else:
+                    for i, sl in enumerate(slices):
+                        try:
+                            rows_by_slice[i] = self._live_slice(spec, *sl)
+                        except _PartialLoad as e:
+                            rows_by_slice[i] = e.rows
+                            slice_errors.append(f"slice {sl}: {e}")
+                        except PermissionError as e:
+                            access_denied = True
+                            slice_errors.append(f"slice {sl}: {e}")
+                        except Exception as e:
+                            slice_errors.append(f"slice {sl}: {e}")
+                raw_rows = [r for rows in rows_by_slice for r in rows]
+                if slice_errors and not raw_rows:
+                    return FetchResult(FetchStatus.ACCESS_DENIED if access_denied
+                                       else FetchStatus.RETRYABLE_FAILURE,
+                                       errors=slice_errors[:5])
+                if slice_errors:
+                    records = [r for r in (normalise_row(x) for x in raw_rows) if r]
+                    return FetchResult(FetchStatus.PARTIAL_LOAD, records=records,
+                                       raw_payload=json.dumps(raw_rows).encode(),
+                                       source_url=spec.endpoint,
+                                       errors=[f"{len(slice_errors)} slice(s) failed: {slice_errors[0]}"],
+                                       complete=False)
                 payload = json.dumps(raw_rows).encode()
                 source_url = spec.endpoint
             else:
