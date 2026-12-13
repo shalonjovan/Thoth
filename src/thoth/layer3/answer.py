@@ -473,8 +473,10 @@ def _deterministic_ask(session: Session, question: str, context: dict | None = N
                                            "period": parsed.period_code, "value": obs.value_numeric,
                                            "release_status": rel}],
                         "calculations": ["direct observation lookup (no transformation)"]}
-        # absolute-price questions: CPI has no ₹/kg — say so, give the index
-        if getattr(parsed, "wants_absolute_price", False):
+        # absolute-price questions: CPI has no ₹/kg — say so, give the index.
+        # (Only when the retrieved series is NOT itself a ₹ price: when a
+        # loaded mandi/price dataset answered, lead with its value as-is.)
+        if getattr(parsed, "wants_absolute_price", False) and not price_like_unit:
             yoy_obs = find_observation(session, dataset_code=DS, indicator_code="CPI_INFLATION_YOY",
                                        geography_code=geo, period_code=parsed.period_code or "",
                                        category_code=parsed.category_code or "GEN", sector=sec_f)

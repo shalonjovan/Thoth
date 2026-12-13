@@ -243,3 +243,40 @@ def test_plain_language_explanation_present(session):
     assert "In simple terms" in r["answer"]
     assert "106.09" in r["answer"]  # ₹100 -> ₹106.09 worked example for +6.09%
     assert r["evidence_bundle"]["plain_language_explanation"]
+
+
+def test_mandi_price_question_leads_with_rupee_value(session):
+    # Regression: when a loaded mandi dataset answers an absolute-price
+    # question, the answer must lead with the ₹/kg value — not the CPI
+    # "does not publish an absolute price" gap template.
+    from thoth.layer1.connectors.base import FetchResult, FetchStatus
+    from thoth.layer1.ingestion import IngestionService
+    from thoth.registry.spec import load_specs
+
+    spec = {s.dataset_code: s for s in load_specs("configs/sources")}["datagov_mandi_monthly"]
+    rec = {
+        "geography_code": "TAMIL_NADU", "geography_name": "Tamil Nadu", "geography_level": "state",
+        "period_code": "2026-12", "category_code": "MODAL", "category_name": "Modal",
+        "category_level": "aggregate",
+        "dimensions": {"sector": None, "source": "datagov_mandi_resource", "commodity": "Onion",
+                       "aggregation": "mean_of_market_modal_prices", "n_markets": 320},
+        "measures": {"AGMKT_ONION_MODAL_INR_KG": 53.98},
+        "measure_units": {"AGMKT_ONION_MODAL_INR_KG": "inr_per_kg"},
+        "measure_names": {"AGMKT_ONION_MODAL_INR_KG": "Onion modal price (₹/kg, mean across markets)"},
+        "quality_flags": [], "source_record_id": "datagov-mandi|TAMIL_NADU|AGMKT_ONION_MODAL_INR_KG|2026-12",
+    }
+
+    class _FakeMandi:
+        version = "test-mandi"
+
+        def fetch(self, _spec, _params=None):
+            return FetchResult(FetchStatus.SUCCESS, records=[rec], raw_payload=b"[]", source_url="test")
+
+    run = IngestionService(session, raw_dir="data/raw").run(spec, _FakeMandi())
+    assert run.status == "SUCCESS"
+    r = ask(session, "What was the onion modal price in Tamil Nadu in December 2026?")
+    assert r["status"] == "ANSWERED", r["answer"][:300]
+    assert "53.98" in r["answer"]
+    assert "does not publish an absolute" not in r["answer"]
+    assert "not loaded yet" not in r["answer"]
+    assert r["plan"]["primary_dataset"] == "datagov_mandi_monthly"
