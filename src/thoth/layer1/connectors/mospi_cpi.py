@@ -117,14 +117,15 @@ class MospiCpiConnector(Connector):
                     raise PermissionError(f"access denied: {url}") from e
                 last = e
                 if e.code == 429:
-                    # MoSPI throttles bursty callers; back off like the
-                    # proven broad-fetch script (6s * attempt, capped 30s).
-                    self._sleep(min(6.0 * (attempt + 1), 30.0))
+                    # Throttled: back off seconds, capped (bounded startup).
+                    self._sleep(min(3.0 * (attempt + 1), 12.0))
                     continue
-                self._sleep(1.0 * (attempt + 1))
+                self._sleep(min(0.5 * (attempt + 1), 2.0))
             except (urllib.error.URLError, TimeoutError) as e:
+                # Connection resets are transient per-request (probed live):
+                # short retry wins; long sleeps just burn the time budget.
                 last = e
-                self._sleep(1.0 * (attempt + 1))
+                self._sleep(min(0.5 * (attempt + 1), 2.0))
         raise RuntimeError(f"API failed after retries: {url}: {last}")
 
     def _live_slice(self, spec, state_code, sector_code, year, month_code):
@@ -135,7 +136,7 @@ class MospiCpiConnector(Connector):
                       "limit": "100", "page": str(page)}
             url = spec.endpoint + "?" + urllib.parse.urlencode(params)
             try:
-                d = self._fetch_page(url, retries=max(int(spec.retries or 3), 6))
+                d = self._fetch_page(url, retries=max(int(spec.retries or 3), 4))
             except Exception as e:
                 if rows:  # some pages succeeded: partial load, not a clean retryable failure
                     raise _PartialLoad(rows, str(e)) from e

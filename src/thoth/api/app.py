@@ -53,18 +53,19 @@ def bootstrap():
             from thoth.layer1.cli import ingest_all
             _mode = os.environ.get("THOTH_BOOTSTRAP_MODE", "none").lower()
             if _mode == "live":
-                # Bounded startup: anchor ingest only. One retry if the
-                # catalogue is still empty afterwards (transient upstream
-                # throttling); ingestion is idempotent so this is safe.
-                for _attempt in (1, 2):
-                    results = ingest_all(session, live=True, include_downloads=False,
-                                         only_codes={"mospi_cpi"})
-                    print(f"[thoth] bootstrap ingest attempt {_attempt}: "
-                          f"{[(r['dataset'], r['status']) for r in results if r['status'] != 'SKIPPED_FILTER']}",
-                          flush=True)
-                    if catalogue_fn(session):
-                        break
-                    print("[thoth] bootstrap catalogue still empty; retrying ingest", flush=True)
+                # Bounded startup: anchor ingest only (connector-level
+                # retries + slice-retry pass absorb transient throttling).
+                # Result is logged; an empty catalogue after this means the
+                # upstream was unreachable — rerun ingest-live, do not hang.
+                results = ingest_all(session, live=True, include_downloads=False,
+                                     only_codes={"mospi_cpi"})
+                print(f"[thoth] bootstrap ingest: "
+                      f"{[(r['dataset'], r['status']) for r in results if r['status'] != 'SKIPPED_FILTER']}",
+                      flush=True)
+                if not catalogue_fn(session):
+                    print("[thoth] ERROR bootstrap ingest published nothing — "
+                          "check MoSPI reachability, then rerun: "
+                          "python -m thoth.layer1.cli ingest-live --dataset mospi_cpi", flush=True)
             # mode=none (production default): start empty, operator ingests explicitly
         if latest_version(session) is None:
             try:
