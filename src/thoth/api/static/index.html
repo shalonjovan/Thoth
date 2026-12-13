@@ -4,72 +4,211 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Thoth — AI-First Statistical Intelligence</title>
-<meta name="description" content="Ask India's official statistics questions with traceable, validated answers.">
-<link rel="stylesheet" href="/static/app.css?v=4">
+<meta name="description" content="Ask India's official statistics questions and get validated, traceable answers with evidence.">
+<link rel="stylesheet" href="/static/app.css?v=5">
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <span class="brand-mark" aria-hidden="true">T</span>
-    <div class="brand-text">
-      <h1>Thoth</h1>
-      <p>AI-First Statistical Intelligence</p>
-    </div>
-  </div>
-  <div class="top-meta">
-    <span class="meta-pill">MoSPI CPI · base 2024=100</span>
-    <span class="status-pill" id="sysStatus"><span class="status-dot"></span><span data-sys="text">Checking status…</span></span>
-  </div>
-</header>
-<nav class="tabs" aria-label="Views">
-  <button data-tab="ask" class="active">Ask</button>
-  <button data-tab="ontology">Ontology graph</button>
-  <button data-tab="causal">Causal graph</button>
-  <button data-tab="unified">Unified knowledge graph</button>
-  <button data-tab="catalogue">Catalogue</button>
-</nav>
-<main class="shell">
-  <section id="tab-ask">
-    <div class="card ask-card">
-      <p class="card-eyebrow">Ask the statistics</p>
-      <label class="visually-hidden" for="q">Question</label>
-      <textarea id="q" rows="3" placeholder="Ask, e.g. What was the CPI inflation for All India in October 2026?"></textarea>
-      <div class="actions">
-        <button class="btn" id="askBtn">Ask</button>
-        <button class="btn secondary" id="yoyBtn" title="Resolve measure ambiguity explicitly">Assume YoY inflation</button>
-        <button class="btn secondary" id="extBtn" title="If official data is missing, trigger Layer-1 web acquisition and cite only corroborated external estimates">Fetch external estimate</button>
-        <span class="hint">Ctrl / ⌘ + Enter to ask</span>
-      </div>
-      <div class="chips" id="chips" aria-label="Example questions"></div>
-    </div>
-    <div id="result" class="hidden">
-      <div class="card answer-card">
-        <span id="statusBadge" class="badge ANSWERED"></span>
-        <div id="answerText" class="answer-text"></div>
-      </div>
-      <div class="grid">
-        <div class="card"><h3>Query used <small>— what was retrieved &amp; how</small></h3>
-          <pre id="queryUsed">—</pre><details><summary>Equivalent SQL</summary><pre id="querySql">—</pre></details></div>
-        <div class="card"><h3>Plan <small>— intent &amp; operations</small></h3><pre id="planPre">—</pre></div>
-        <div class="card"><h3>Evidence <small>— observations behind every number</small></h3><div id="evidenceDiv">—</div></div>
-        <div class="card"><h3>Calculations &amp; sources</h3><div id="calcDiv">—</div></div>
-        <div class="card"><h3>Graph evidence <small>— relation ≠ evidence status</small></h3><div id="graphDiv">—</div></div>
-        <div class="card" id="externalCard"><h3>External estimate <small>— web-acquired, unverified, never official</small></h3><div id="externalDiv">—</div></div>
-        <div class="card"><h3>Validation</h3><div id="validDiv">—</div></div>
-      </div>
-    </div>
-  </section>
+<div class="app">
 
-  <section id="tab-ontology" class="hidden"><div class="graphHost" data-graph="ontology"></div></section>
-  <section id="tab-causal" class="hidden"><div class="graphHost" data-graph="causal"></div></section>
-  <section id="tab-unified" class="hidden"><div class="graphHost" data-graph="unified"></div></section>
-  <section id="tab-catalogue" class="hidden"><div class="card"><h3>Dataset catalogue</h3><div id="catDiv">—</div>
-<button class="btn secondary" id="semJobBtn">Run semantic update (async job)</button>
-<span id="semJobStatus" class="muted"></span></div></section>
-</main>
-<footer class="site-footer">
-  <span>Thoth · Layer 1 data → Layer 2 semantics → Layer 3 answers with evidence</span>
-  <span class="footer-links"><a href="/docs">API docs</a><a href="/ready">Status</a><a href="/catalogue">Catalogue JSON</a></span>
-</footer>
-<script src="/static/app.js?v=4" defer></script>
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-seal" aria-hidden="true">T</span>
+      <span class="brand-copy">
+        <strong>Thoth</strong>
+        <span>Statistical intelligence</span>
+      </span>
+    </div>
+
+    <p class="side-label">Workspace</p>
+    <nav class="side-nav" aria-label="Views">
+      <button data-tab="ask" class="active">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10H9l-5 4v-14z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
+        <span>Ask</span>
+      </button>
+      <button data-tab="ontology">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M8.2 6h7.6M7.2 8.1l3.6 7.8M16.8 8.1l-3.6 7.8"/></svg>
+        <span>Ontology graph</span>
+      </button>
+      <button data-tab="causal">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-6 4 3 7-9"/><path d="M15 6h5v5"/></svg>
+        <span>Causal graph</span>
+      </button>
+      <button data-tab="unified">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z"/><path d="M4 12l8 4.5 8-4.5"/><path d="M4 16.5L12 21l8-4.5"/></svg>
+        <span>Unified knowledge graph</span>
+      </button>
+      <button data-tab="catalogue">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13"/><path d="M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/></svg>
+        <span>Catalogue</span>
+      </button>
+    </nav>
+
+    <div class="side-card">
+      <span class="status-pill" id="sysStatus"><span class="status-dot"></span><span data-sys="text">Checking status…</span></span>
+      <p>Layer 1 data → Layer 2 semantics → Layer 3 answers with evidence.</p>
+      <div class="side-links">
+        <a href="/docs">API docs</a>
+        <a href="/ready">Status</a>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <main class="shell">
+
+      <section id="tab-ask">
+        <header class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">AI-first statistical intelligence</p>
+            <h1>Ask India’s statistics.<br><em>Get evidence, not guesses.</em></h1>
+            <p class="lede">Thoth retrieves, computes and validates every number from official sources — then shows you the exact observation IDs behind the answer.</p>
+            <div class="source-row" aria-label="Official sources">
+              <span>MoSPI CPI</span><span>RBI DBIE</span><span>IMD</span><span>data.gov.in</span>
+            </div>
+          </div>
+          <div class="hero-stats" aria-label="Live platform coverage">
+            <div class="stat">
+              <span class="stat-label">Official datasets</span>
+              <strong id="heroDatasets">—</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Observations</span>
+              <strong id="heroObs">—</strong>
+            </div>
+            <div class="stat stat-wide">
+              <span class="stat-label">Coverage</span>
+              <strong id="heroCoverage">—</strong>
+            </div>
+            <p class="stat-note">Live from the platform catalogue</p>
+          </div>
+        </header>
+
+        <div class="ask-card">
+          <div class="ask-main">
+            <p class="card-eyebrow">The question desk</p>
+            <label class="visually-hidden" for="q">Question</label>
+            <textarea id="q" rows="3" placeholder="Ask, e.g. What was the CPI inflation for All India in October 2026?"></textarea>
+            <div class="actions">
+              <button class="btn" id="askBtn">
+                <span>Ask Thoth</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+              </button>
+              <button class="btn secondary" id="yoyBtn" title="Resolve measure ambiguity explicitly">Assume YoY inflation</button>
+              <button class="btn secondary" id="extBtn" title="If official data is missing, trigger Layer-1 web acquisition and cite only corroborated external estimates">Fetch external estimate</button>
+              <span class="hint">Ctrl / ⌘ + Enter</span>
+            </div>
+            <div class="chips-wrap">
+              <span class="chips-label">Try a question</span>
+              <div class="chips" id="chips" aria-label="Example questions"></div>
+            </div>
+          </div>
+          <aside class="ask-aside">
+            <p class="card-eyebrow">How the answer is made</p>
+            <ol class="steps">
+              <li><span>01</span><div><strong>Grounded retrieval</strong><p>Deterministic queries over loaded official series.</p></div></li>
+              <li><span>02</span><div><strong>Models phrase, never compute</strong><p>Every figure comes from the data layer.</p></div></li>
+              <li><span>03</span><div><strong>Claim validation</strong><p>Each number is checked against its evidence bundle.</p></div></li>
+            </ol>
+            <p class="aside-note"><strong>Every answer ships with its receipt</strong> — query, observations, calculations and validation.</p>
+          </aside>
+        </div>
+
+        <div id="result" class="hidden">
+          <div class="answer-card">
+            <div class="answer-head">
+              <p class="card-eyebrow">Answer</p>
+              <span id="statusBadge" class="badge ANSWERED"></span>
+            </div>
+            <div id="answerText" class="answer-text"></div>
+          </div>
+
+          <div class="section-head">
+            <h2>Evidence ledger</h2>
+            <p>Every number below is traceable to an observation.</p>
+          </div>
+          <div class="grid">
+            <div class="card">
+              <h3><span class="card-num">01</span> Query used <small>— what was retrieved &amp; how</small></h3>
+              <pre id="queryUsed">—</pre>
+              <details><summary>Equivalent SQL</summary><pre id="querySql">—</pre></details>
+            </div>
+            <div class="card">
+              <h3><span class="card-num">02</span> Plan <small>— intent &amp; operations</small></h3>
+              <pre id="planPre">—</pre>
+            </div>
+            <div class="card span-2">
+              <h3><span class="card-num">03</span> Evidence <small>— observations behind every number</small></h3>
+              <div id="evidenceDiv">—</div>
+            </div>
+            <div class="card">
+              <h3><span class="card-num">04</span> Calculations &amp; sources</h3>
+              <div id="calcDiv">—</div>
+            </div>
+            <div class="card">
+              <h3><span class="card-num">05</span> Validation</h3>
+              <div id="validDiv">—</div>
+            </div>
+            <div class="card span-2">
+              <h3><span class="card-num">06</span> Graph evidence <small>— relation ≠ evidence status</small></h3>
+              <div id="graphDiv">—</div>
+            </div>
+            <div class="card span-2" id="externalCard">
+              <h3><span class="card-num">07</span> External estimate <small>— web-acquired, unverified, never official</small></h3>
+              <div id="externalDiv">—</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-ontology" class="hidden">
+        <div class="page-head">
+          <p class="eyebrow">Layer 2 · semantics</p>
+          <h1>Ontology graph</h1>
+          <p class="lede">The canonical vocabulary behind every dataset, indicator and geography.</p>
+        </div>
+        <div class="graphHost" data-graph="ontology"></div>
+      </section>
+
+      <section id="tab-causal" class="hidden">
+        <div class="page-head">
+          <p class="eyebrow">Layer 2 · causality</p>
+          <h1>Causal graph</h1>
+          <p class="lede">Relationships carry their evidence status. Only supported claims are allowed.</p>
+        </div>
+        <div class="graphHost" data-graph="causal"></div>
+      </section>
+
+      <section id="tab-unified" class="hidden">
+        <div class="page-head">
+          <p class="eyebrow">Layer 2 · knowledge</p>
+          <h1>Unified knowledge graph</h1>
+          <p class="lede">Ontology and causal structure combined into one explorable map.</p>
+        </div>
+        <div class="graphHost" data-graph="unified"></div>
+      </section>
+
+      <section id="tab-catalogue" class="hidden">
+        <div class="page-head">
+          <p class="eyebrow">Data registry</p>
+          <h1>Dataset catalogue</h1>
+          <p class="lede">Everything loaded into the platform, with its real coverage and observation counts.</p>
+        </div>
+        <div class="card">
+          <div id="catDiv">—</div>
+          <div class="catalogue-actions">
+            <button class="btn secondary" id="semJobBtn">Run semantic update (async job)</button>
+            <span id="semJobStatus" class="muted"></span>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <footer class="site-footer">
+      <span>Thoth · Layer 1 data → Layer 2 semantics → Layer 3 answers with evidence</span>
+      <span class="footer-links"><a href="/docs">API docs</a><a href="/ready">Status</a><a href="/catalogue">Catalogue JSON</a></span>
+    </footer>
+  </div>
+</div>
+<script src="/static/app.js?v=5" defer></script>
 </body></html>

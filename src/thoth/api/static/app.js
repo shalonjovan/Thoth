@@ -29,10 +29,17 @@ document.getElementById('yoyBtn').onclick=()=>doAsk(true,false);
 document.getElementById('extBtn').onclick=()=>doAsk(false,true);
 document.getElementById('q').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))doAsk(false,false);});
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+/* answers arrive as plain text that may carry **emphasis**; render that
+   safely (escape first) so users never see raw markdown asterisks. */
+function answerHtml(s){
+  return esc(s)
+    .replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>')
+    .replace(/(^|\n)[ \t]*[*\-][ \t]+/g,'$1• ');
+}
 function renderAnswer(j){
   document.getElementById('result').classList.remove('hidden');
   const badge=document.getElementById('statusBadge'); badge.className='badge '+(j.status||''); badge.textContent=j.status||'';
-  document.getElementById('answerText').textContent=j.answer||'(no answer text)';
+  document.getElementById('answerText').innerHTML=answerHtml(j.answer||'(no answer text)');
   const ev=j.evidence_bundle||{}, plan=j.plan||{}, parsed=j.parsed_query||{};
   document.getElementById('queryUsed').textContent=ev.query_summary||'—';
   document.getElementById('querySql').textContent=ev.query_sql_like||'—';
@@ -48,9 +55,15 @@ function renderAnswer(j){
     (obs.length>60?'<tr><td colspan="5" class="muted">… '+(obs.length-60)+' more</td></tr>':'')+'</table>'
     :'<span class="muted">No observations (see plan / missing data).</span>';
   const ctx=ev.context||{};
+  const rels=((ctx.releases||{}).releases)||[];
+  const relCounts={}; rels.forEach(r=>{relCounts[r.status]=(relCounts[r.status]||0)+1;});
+  const relSummary=rels.length
+    ? rels.length+' vintage'+(rels.length===1?'':'s')+' · '+Object.entries(relCounts).map(([s,n])=>n+' '+s).join(', ')
+    : '—';
   document.getElementById('calcDiv').innerHTML=
     '<ul>'+((ev.calculations||[]).map(c=>'<li>'+esc(c)+'</li>').join('')||'<li class="muted">—</li>')+'</ul>'+
-    '<pre>graph: '+esc(ctx.graph_version||'—')+'\nreleases: '+esc(((ctx.releases||{}).releases||[]).map(r=>r.source_release_id+' ('+r.status+')').join(', ')||'—')+'</pre>';
+    '<p class="muted">Graph version: <code>'+esc(ctx.graph_version||'—')+'</code> · Releases: '+esc(relSummary)+'</p>'+
+    (rels.length?'<details><summary>Release vintages ('+rels.length+')</summary><pre>'+esc(rels.map(r=>r.source_release_id+' ('+r.status+')').join('\n'))+'</pre></details>':'');
   const ge=ev.graph_evidence||[];
   document.getElementById('graphDiv').innerHTML=ge.length?
     '<table><tr><th>Edge</th><th>Relation</th><th>Evidence status</th><th>Lag</th><th>Claim allowed</th></tr>'+
@@ -64,6 +77,8 @@ function renderAnswer(j){
   document.getElementById('validDiv').innerHTML='<p>'+(cv.valid?'<span class="valid-ok">✓</span> Claim &amp; number validation passed':'<span class="valid-warn">⚠</span> Issues: '+esc((cv.issues||[]).join('; ')))+'</p>'+
     '<p class="muted">Parsed: intent='+esc(parsed.intent||'')+', measure='+esc(parsed.measurement||'')+', geography='+esc(parsed.geography_code||'')+', category='+esc(parsed.category_code||'')+', sector='+esc(parsed.sector||'')+'</p>';
   const _tr=ev.agent_trace; if(_tr&&_tr.length){document.getElementById('validDiv').innerHTML+='<p class="muted">Agent trace: '+_tr.map(s=>s.step+':'+(s.ok?'ok':'FAILED')).join(' · ')+'</p>';}
+  const res=document.getElementById('result');
+  if(res)res.scrollIntoView({behavior:'smooth',block:'start'});
 }
 /* ---------- tabs ---------- */
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
@@ -83,13 +98,23 @@ document.getElementById('semJobBtn').onclick=async()=>{
 function currentTab(){const b=document.querySelector('nav button.active');return b?b.dataset.tab:'ask';}
 async function loadCatalogue(){
   const j=await (await fetch('/catalogue')).json();
-  document.getElementById('catDiv').innerHTML='<table><tr><th>Dataset</th><th>Official</th><th>Observations (latest view)</th><th>Coverage</th><th>Geographies</th></tr>'+
-    j.datasets.map(c=>'<tr><td>'+esc(c.dataset_code)+'</td><td>'+esc(c.official)+'</td><td>'+esc(c.observations)+'</td><td>'+esc(c.coverage.period_start)+' … '+esc(c.coverage.period_end)+'</td><td>'+esc((c.geographies||[]).slice(0,8).join(', '))+((c.geographies||[]).length>8?' … ('+c.geographies.length+' total)':'')+'</td></tr>').join('')+'</table>';
+  document.getElementById('catDiv').innerHTML='<div class="cat-grid">'+
+    j.datasets.map(c=>{
+      const geos=c.geographies||[], cov=c.coverage||{};
+      const official=String(c.official).toLowerCase()==='true';
+      return '<article class="cat-item">'+
+        '<div class="cat-top"><code class="cat-code">'+esc(c.dataset_code).replace(/_/g,'_<wbr>')+'</code>'+
+          (official?'<span class="cat-official">Official</span>':'<span class="cat-candidate">Candidate</span>')+'</div>'+
+        '<p class="cat-metric"><strong>'+Number(c.observations||0).toLocaleString('en-IN')+'</strong><span>observations</span></p>'+
+        '<p class="cat-range">'+esc(cov.period_start||'—')+' — '+esc(cov.period_end||'—')+'</p>'+
+        '<p class="cat-geos">'+esc(geos.slice(0,4).join(', '))+(geos.length>4?' +'+(geos.length-4)+' more':'')+'</p>'+
+      '</article>';
+    }).join('')+'</div>';
 }
 /* ---------- graph visualisation: 2D force-directed canvas graph ---------- */
 const KIND_ORDER=['variable','indicator','category','geography','dataset','metric','unit','period'];
-const KIND_COLOR={variable:'#6ea8ff',indicator:'#4cc38a',category:'#b79cff',geography:'#f0a13c',dataset:'#ff7a72',metric:'#3fd2c0',unit:'#93a5c4',period:'#93a5c4'};
-const STATUS_COLOR={REJECTED:'#ff7a72',ASSOCIATION_SUPPORTED:'#f0a13c',CAUSAL_HYPOTHESIS:'#b79cff',CAUSAL_EFFECT_SUPPORTED:'#4cc38a'};
+const KIND_COLOR={variable:'#2f6fdb',indicator:'#0f7a5a',category:'#7a4fd0',geography:'#c07a12',dataset:'#b9543a',metric:'#0e7c86',unit:'#7c8478',period:'#7c8478'};
+const STATUS_COLOR={REJECTED:'#b4362e',ASSOCIATION_SUPPORTED:'#c4872a',CAUSAL_HYPOTHESIS:'#7a4fd0',CAUSAL_EFFECT_SUPPORTED:'#0f7a5a'};
 const loaded={}, sims={};
 async function loadGraph(kind){
   const host=document.querySelector('.graphHost[data-graph="'+kind+'"]');
@@ -107,7 +132,7 @@ function renderGraph(kind,j){
   const byId={}; allNodes.forEach(n=>byId[n.node_id]=n);
   const degree={}; allEdges.forEach(e=>{degree[e.source]=(degree[e.source]||0)+1;degree[e.target]=(degree[e.target]||0)+1;});
   const kinds=[...new Set(allNodes.map(n=>n.kind))].sort((a,b)=>KIND_ORDER.indexOf(a)-KIND_ORDER.indexOf(b));
-  const legend=kinds.map(k=>'<span><span class="dot" style="background:'+(KIND_COLOR[k]||'#93a5c4')+'"></span>'+esc(k)+'</span>').join('');
+  const legend=kinds.map(k=>'<span><span class="dot" style="background:'+(KIND_COLOR[k]||'#7c8478')+'"></span>'+esc(k)+'</span>').join('');
   const edgeLegend=kind==='ontology'?'':Object.entries(STATUS_COLOR).map(([s,c])=>'<span><span class="dot" style="background:'+c+'"></span>'+s+'</span>').join('');
   host.innerHTML='<div class="card"><h3>'+esc(kind)+' graph <small>version '+esc(j.version)+' · '+j.stats.nodes+' nodes · '+j.stats.edges+' edges'+(j.validation&&j.validation.valid===false?' · validation issues: '+esc((j.validation.unresolved_references||[]).length)+' unresolved':'')+'</small></h3>'+
     '<div class="toolbar">'+
@@ -163,7 +188,7 @@ function renderGraph(kind,j){
   }
   resize(); fitView();
   const radius=n=>3.5+Math.sqrt(degree[n.node_id]||0)*1.6;
-  function edgeColor(e){return e.evidence_status?(STATUS_COLOR[e.evidence_status]||'#5f7db3'):'#5f7db3';}
+  function edgeColor(e){return e.evidence_status?(STATUS_COLOR[e.evidence_status]||'#9aa394'):'#9aa394';}
   function step(){
     const link=S.link, cell=Math.max(link*0.9,60);
     const grid=new Map();
@@ -206,7 +231,7 @@ function renderGraph(kind,j){
       const a=nodeById[e.source], b=nodeById[e.target]; if(!a||!b)continue;
       const typeDim=S.filter&&e.relation_type!==S.filter;
       const spotDim=spotEdges&&!spotEdges.has(e);
-      ctx.strokeStyle=edgeColor(e); ctx.globalAlpha=(typeDim||spotDim)?0.07:0.55;
+      ctx.strokeStyle=edgeColor(e); ctx.globalAlpha=(typeDim||spotDim)?0.05:0.38;
       ctx.lineWidth=Math.min(3,Math.max(0.5,(spotEdges&&spotEdges.has(e)?2:1)/S.scale));
       ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
     }
@@ -214,12 +239,12 @@ function renderGraph(kind,j){
     for(const n of nodes){
       const spotDim=S.spot&&n.node_id!==S.spot&&!(S.spotNbrs&&S.spotNbrs.has(n.node_id));
       ctx.globalAlpha=spotDim?0.25:1;
-      ctx.fillStyle=KIND_COLOR[n.kind]||'#93a5c4'; ctx.beginPath(); ctx.arc(n.x,n.y,radius(n),0,7); ctx.fill();
-      if(n.node_id===S.spot){ctx.strokeStyle='#e6c87e';ctx.lineWidth=2/S.scale;ctx.beginPath();ctx.arc(n.x,n.y,radius(n)+3/S.scale,0,7);ctx.stroke();}
+      ctx.fillStyle=KIND_COLOR[n.kind]||'#7c8478'; ctx.beginPath(); ctx.arc(n.x,n.y,radius(n),0,7); ctx.fill();
+      if(n.node_id===S.spot){ctx.strokeStyle='#0f4c3a';ctx.lineWidth=2/S.scale;ctx.beginPath();ctx.arc(n.x,n.y,radius(n)+3/S.scale,0,7);ctx.stroke();}
     }
     ctx.globalAlpha=1;
     if(S.labels){
-      ctx.font=(11/S.scale)+'px system-ui'; ctx.fillStyle='#c3d2ec';
+      ctx.font=(11/S.scale)+'px system-ui'; ctx.fillStyle='#3a423b';
       for(const n of nodes){
         const labDeg=S.scale<0.35?30:(S.scale<0.7?14:8);
         const show=n.node_id===S.spot||nodes.length<=40||(degree[n.node_id]||0)>=labDeg||(S.scale>1.1&&(degree[n.node_id]||0)>=3);
@@ -317,6 +342,22 @@ function renderGraph(kind,j){
     el.classList.add(j.ready?'ok':'down');
     if(txt)txt.textContent=j.ready?'All systems live':'Degraded — see /ready';
   }).catch(()=>{el.classList.add('down'); if(txt)txt.textContent='API unreachable';});
+})();
+
+/* hero stats: live counts from the catalogue */
+(function(){
+  const set=(id,v)=>{const el=document.getElementById(id); if(el&&v!=null)el.textContent=v;};
+  const fmt=p=>{const m=/^(\d{4})-(\d{2})/.exec(p||''); if(!m)return p||'';
+    return new Date(+m[1],+m[2]-1,1).toLocaleString('en',{month:'short'})+' '+m[1];};
+  fetch('/catalogue').then(r=>r.json()).then(j=>{
+    const ds=(j&&j.datasets)||[];
+    const obs=ds.reduce((a,d)=>a+(Number(d.observations)||0),0);
+    const starts=ds.map(d=>(d.coverage||{}).period_start).filter(Boolean).sort();
+    const ends=ds.map(d=>(d.coverage||{}).period_end).filter(Boolean).sort();
+    set('heroDatasets', ds.length);
+    set('heroObs', obs.toLocaleString('en-IN'));
+    if(starts.length&&ends.length) set('heroCoverage', fmt(starts[0])+' — '+fmt(ends[ends.length-1]));
+  }).catch(()=>{});
 })();
 
 /* deep-link: #ontology / #causal / #unified / #catalogue / #ask opens that tab */
