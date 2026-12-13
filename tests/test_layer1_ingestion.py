@@ -322,3 +322,39 @@ def test_live_connector_slice_retry_recovers_flaky_slice():
     res = conn.fetch(spec, params={"slices": [(1, 3, 2026, 10), (31, 3, 2026, 10)]})
     assert res.status.value == "SUCCESS"
     assert any(r["geography_code"] == "TAMIL_NADU" for r in res.records)
+
+
+def test_partial_load_publishes_succeeded_records_only():
+    from thoth.layer1.connectors.base import FetchResult, FetchStatus
+    from thoth.layer1.connectors.mospi_cpi import MospiCpiConnector
+    from thoth.layer1.ingestion import IngestionService
+
+    spec = {s.dataset_code: s for s in load_specs("configs/sources")}["mospi_cpi"]
+    inner = MospiCpiConnector(live=False).fetch(spec, params={"slices": [(1, 3, 2026, 10)]})
+    assert inner.status.value == "SUCCESS" and inner.records
+
+    class _PartialConn:
+        version = "test-partial"
+
+        def fetch(self, _spec, _params=None):
+            return FetchResult(FetchStatus.PARTIAL_LOAD, records=inner.records[:50],
+                               raw_payload=b"[]", source_url="test", complete=False,
+                               errors=["slice (31,3,2026,10) failed: connection reset"])
+
+    factory = session_factory("sqlite://")
+    s = factory()
+    try:
+        run = IngestionService(s, raw_dir="data/raw").run(spec, _PartialConn())
+        assert run.status == "PARTIAL_LOAD"
+        assert run.accepted > 0
+        obs = find_observation(s, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
+                               geography_code="ALL_INDIA", period_code="2026-10",
+                               category_code="GEN", sector="Combined")
+        assert obs is not None and obs.value_numeric == pytest.approx(110.05)
+        # absent slice stays absent (no TN in this partial) -> honest abstention upstream
+        tn = find_observation(s, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
+                              geography_code="TAMIL_NADU", period_code="2026-10",
+                              category_code="GEN", sector="Combined")
+        assert tn is None
+    finally:
+        s.close()

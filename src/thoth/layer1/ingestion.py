@@ -154,7 +154,13 @@ class IngestionService:
 
         result = connector.fetch(spec, params)
         run.errors.extend(result.errors)
-        if result.status.value != "SUCCESS":
+        # PARTIAL_LOAD with records publishes what succeeded: the catalogue
+        # dedups per logical key across all published releases, so keys in
+        # the partial release override and absent slices simply stay absent
+        # (queries abstain on them — never fabricated). The run keeps
+        # PARTIAL_LOAD status + slice errors for provenance.
+        _partial = result.status.value == "PARTIAL_LOAD" and bool(result.records)
+        if result.status.value != "SUCCESS" and not _partial:
             run.status = result.status.value
             run.ended_at = datetime.now(timezone.utc)
             s.commit()
@@ -236,13 +242,16 @@ class IngestionService:
             name=f"ingest:{spec.dataset_code}", version=connector.version,
             input_release_ids=[snap.snapshot_id], output_release_id=release.release_id,
             parameters={"params": params or {}, "operator": operator,
-                        "source_url": result.source_url, "publish": publish},
+                        "source_url": result.source_url, "publish": publish,
+                        "complete": result.complete},
             assumptions=(f"{getattr(connector, 'transform_note', '')} "
                          f"sources={getattr(connector, 'source_manifest', None)} "
                          f"raw snapshot sha256:{payload_hash[:16]}; "
                          f"release_status={rel_status.value}; periods {periods[0] if periods else '?'}..{periods[-1] if periods else '?'}; "
-                         "no aggregation/interpolation applied")))
-        run.status = "SUCCESS"
+                         + (f"PARTIAL LOAD ({result.errors[:2]}); missing slices absent, not interpolated; "
+                            if _partial else "")
+                         + "no aggregation/interpolation applied")))
+        run.status = "PARTIAL_LOAD" if _partial else "SUCCESS"
         run.ended_at = datetime.now(timezone.utc)
         s.commit()
         return run
