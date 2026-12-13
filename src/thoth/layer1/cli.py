@@ -46,7 +46,7 @@ def ingest_all(session, live: bool = True, include_downloads: bool = False,
             if code == "mospi_cpi":
                 # Anchor slices (All India + Tamil Nadu, Combined) by default;
                 # --broad covers all 37 geographies + All India Rural/Urban.
-                params = {"broad": mospi_broad, "workers": 2}
+                params = {"broad": mospi_broad, "workers": 4}
             else:
                 params = {"slices": [(1, 3, y, m) for (y, m) in
                                       [(2025, i) for i in range(1, 13)] + [(2026, i) for i in range(1, 11)]]}

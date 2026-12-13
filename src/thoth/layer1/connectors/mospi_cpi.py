@@ -110,7 +110,7 @@ class MospiCpiConnector(Connector):
             try:
                 if self._http_get is not None:
                     return self._http_get(url)
-                with urllib.request.urlopen(url, timeout=30) as r:
+                with urllib.request.urlopen(url, timeout=15) as r:
                     return json.load(r)
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403):
@@ -118,7 +118,7 @@ class MospiCpiConnector(Connector):
                 last = e
                 if e.code == 429:
                     # Throttled: back off seconds, capped (bounded startup).
-                    self._sleep(min(3.0 * (attempt + 1), 12.0))
+                    self._sleep(min(2.0 * (attempt + 1), 8.0))
                     continue
                 self._sleep(min(0.5 * (attempt + 1), 2.0))
             except (urllib.error.URLError, TimeoutError) as e:
@@ -136,7 +136,7 @@ class MospiCpiConnector(Connector):
                       "limit": "100", "page": str(page)}
             url = spec.endpoint + "?" + urllib.parse.urlencode(params)
             try:
-                d = self._fetch_page(url, retries=max(int(spec.retries or 3), 4))
+                d = self._fetch_page(url, retries=max(int(spec.retries or 3), 3))
             except Exception as e:
                 if rows:  # some pages succeeded: partial load, not a clean retryable failure
                     raise _PartialLoad(rows, str(e)) from e
@@ -168,7 +168,7 @@ class MospiCpiConnector(Connector):
                 source_url = f"cache:{self.cache_dir}"
             elif self.live:
                 slices = params.get("slices") or live_slices(broad=bool(params.get("broad")))
-                workers = max(1, int(params.get("workers") or 2))
+                workers = max(1, int(params.get("workers") or 4))
                 rows_by_slice: list[list] = [[] for _ in slices]
                 slice_errors: dict[int, str] = {}
                 access_denied = False
