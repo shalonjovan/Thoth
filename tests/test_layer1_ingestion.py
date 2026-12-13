@@ -308,7 +308,7 @@ def test_live_connector_slice_retry_recovers_flaky_slice():
         st = q["state_code"][0]
         if st == "31":
             calls["31"] += 1
-            if calls["31"] <= 6:  # exhaust the first _fetch_page retry budget
+            if calls["31"] <= 3:  # exhaust the first _fetch_page retry budget (3 attempts)
                 raise _ue.HTTPError(url, 500, "boom", {}, None)
             row = {"state": "Tamil Nadu", "sector": "Combined", "year": 2026,
                    "month": "October", "code": "GEN", "index": "111.01", "inflation": "7.29"}
