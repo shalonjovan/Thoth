@@ -15,8 +15,14 @@ let lastQuestion="";
 async function doAsk(yoy, acquire){
   const q=document.getElementById('q').value.trim(); if(!q)return; lastQuestion=q;
   const body={question:q}; body.context={}; if(yoy)body.context.measurement='YOY_INFLATION'; if(acquire)body.context.acquire_external=true;
-  const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const j=await r.json(); renderAnswer(j);
+  try{
+    const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json(); renderAnswer(j);
+  }catch(e){
+    document.getElementById('result').classList.remove('hidden');
+    const badge=document.getElementById('statusBadge'); badge.className='badge ABSTAIN'; badge.textContent='ERROR';
+    document.getElementById('answerText').textContent='Request failed: '+e.message+' — is the API reachable at '+location.origin+'?';
+  }
 }
 document.getElementById('askBtn').onclick=()=>doAsk(false,false);
 document.getElementById('yoyBtn').onclick=()=>doAsk(true,false);
@@ -55,7 +61,7 @@ function renderAnswer(j){
     document.getElementById('externalDiv').innerHTML='<p><b>'+esc(ext.value)+' '+esc(ext.unit||'')+'</b> — credibility '+esc(ext.credibility)+' / 1.00 · '+esc(ext.domains.length)+' independent sources</p><pre>'+esc(ext.domains.join(', '))+'</pre><p class="muted">External web estimate — lower credibility than official statistics. Stored separately, never merged into official data.</p>';}
   else extCard.classList.add('hidden');
   const cv=ev.claim_validation||{};
-  document.getElementById('validDiv').innerHTML='<p>'+(cv.valid?'✅ Claim &amp; number validation passed':'⚠️ Issues: '+esc((cv.issues||[]).join('; ')))+'</p>'+
+  document.getElementById('validDiv').innerHTML='<p>'+(cv.valid?'<span class="valid-ok">✓</span> Claim &amp; number validation passed':'<span class="valid-warn">⚠</span> Issues: '+esc((cv.issues||[]).join('; ')))+'</p>'+
     '<p class="muted">Parsed: intent='+esc(parsed.intent||'')+', measure='+esc(parsed.measurement||'')+', geography='+esc(parsed.geography_code||'')+', category='+esc(parsed.category_code||'')+', sector='+esc(parsed.sector||'')+'</p>';
   const _tr=ev.agent_trace; if(_tr&&_tr.length){document.getElementById('validDiv').innerHTML+='<p class="muted">Agent trace: '+_tr.map(s=>s.step+':'+(s.ok?'ok':'FAILED')).join(' · ')+'</p>';}
 }
@@ -82,8 +88,8 @@ async function loadCatalogue(){
 }
 /* ---------- graph visualisation: 2D force-directed canvas graph ---------- */
 const KIND_ORDER=['variable','indicator','category','geography','dataset','metric','unit','period'];
-const KIND_COLOR={variable:'#1f5fa8',indicator:'#177245',category:'#7a4fb0',geography:'#c26a00',dataset:'#a4262c',metric:'#0e7c86',unit:'#66707d',period:'#66707d'};
-const STATUS_COLOR={REJECTED:'#a4262c',ASSOCIATION_SUPPORTED:'#c26a00',CAUSAL_HYPOTHESIS:'#7a4fb0',CAUSAL_EFFECT_SUPPORTED:'#177245'};
+const KIND_COLOR={variable:'#6ea8ff',indicator:'#4cc38a',category:'#b79cff',geography:'#f0a13c',dataset:'#ff7a72',metric:'#3fd2c0',unit:'#93a5c4',period:'#93a5c4'};
+const STATUS_COLOR={REJECTED:'#ff7a72',ASSOCIATION_SUPPORTED:'#f0a13c',CAUSAL_HYPOTHESIS:'#b79cff',CAUSAL_EFFECT_SUPPORTED:'#4cc38a'};
 const loaded={}, sims={};
 async function loadGraph(kind){
   const host=document.querySelector('.graphHost[data-graph="'+kind+'"]');
@@ -101,7 +107,7 @@ function renderGraph(kind,j){
   const byId={}; allNodes.forEach(n=>byId[n.node_id]=n);
   const degree={}; allEdges.forEach(e=>{degree[e.source]=(degree[e.source]||0)+1;degree[e.target]=(degree[e.target]||0)+1;});
   const kinds=[...new Set(allNodes.map(n=>n.kind))].sort((a,b)=>KIND_ORDER.indexOf(a)-KIND_ORDER.indexOf(b));
-  const legend=kinds.map(k=>'<span><span class="dot" style="background:'+(KIND_COLOR[k]||'#888')+'"></span>'+esc(k)+'</span>').join('');
+  const legend=kinds.map(k=>'<span><span class="dot" style="background:'+(KIND_COLOR[k]||'#93a5c4')+'"></span>'+esc(k)+'</span>').join('');
   const edgeLegend=kind==='ontology'?'':Object.entries(STATUS_COLOR).map(([s,c])=>'<span><span class="dot" style="background:'+c+'"></span>'+s+'</span>').join('');
   host.innerHTML='<div class="card"><h3>'+esc(kind)+' graph <small>version '+esc(j.version)+' · '+j.stats.nodes+' nodes · '+j.stats.edges+' edges'+(j.validation&&j.validation.valid===false?' · validation issues: '+esc((j.validation.unresolved_references||[]).length)+' unresolved':'')+'</small></h3>'+
     '<div class="toolbar">'+
@@ -115,7 +121,7 @@ function renderGraph(kind,j){
     '<button id="greset-'+kind+'" class="btn secondary" style="padding:.3rem .7rem">Reset layout</button>'+
     '<span class="muted">Drag nodes · drag background to pan · scroll to zoom · double-click resets view</span></div>'+
     '<div class="legend">'+legend+edgeLegend+'</div>'+
-    '<div id="graphWrap" style="position:relative"><canvas id="gc-'+kind+'" style="width:100%;height:580px;display:block;cursor:grab;background:#fbfcfe"></canvas></div>'+
+    '<div id="graphWrap" style="position:relative"><canvas id="gc-'+kind+'" style="width:100%;height:580px;display:block;cursor:grab;background:transparent"></canvas></div>'+
     '<div id="gdetail-'+kind+'" class="muted" style="margin-top:.5rem">No node selected.</div></div>';
 
   const label=id=>{const n=byId[id];return n?(n.label||id):id;};
@@ -157,7 +163,7 @@ function renderGraph(kind,j){
   }
   resize(); fitView();
   const radius=n=>3.5+Math.sqrt(degree[n.node_id]||0)*1.6;
-  function edgeColor(e){return e.evidence_status?(STATUS_COLOR[e.evidence_status]||'#9db2cc'):'#9db2cc';}
+  function edgeColor(e){return e.evidence_status?(STATUS_COLOR[e.evidence_status]||'#5f7db3'):'#5f7db3';}
   function step(){
     const link=S.link, cell=Math.max(link*0.9,60);
     const grid=new Map();
@@ -208,12 +214,12 @@ function renderGraph(kind,j){
     for(const n of nodes){
       const spotDim=S.spot&&n.node_id!==S.spot&&!(S.spotNbrs&&S.spotNbrs.has(n.node_id));
       ctx.globalAlpha=spotDim?0.25:1;
-      ctx.fillStyle=KIND_COLOR[n.kind]||'#888'; ctx.beginPath(); ctx.arc(n.x,n.y,radius(n),0,7); ctx.fill();
-      if(n.node_id===S.spot){ctx.strokeStyle='#16233a';ctx.lineWidth=2/S.scale;ctx.beginPath();ctx.arc(n.x,n.y,radius(n)+3/S.scale,0,7);ctx.stroke();}
+      ctx.fillStyle=KIND_COLOR[n.kind]||'#93a5c4'; ctx.beginPath(); ctx.arc(n.x,n.y,radius(n),0,7); ctx.fill();
+      if(n.node_id===S.spot){ctx.strokeStyle='#e6c87e';ctx.lineWidth=2/S.scale;ctx.beginPath();ctx.arc(n.x,n.y,radius(n)+3/S.scale,0,7);ctx.stroke();}
     }
     ctx.globalAlpha=1;
     if(S.labels){
-      ctx.font=(11/S.scale)+'px system-ui'; ctx.fillStyle='#33415c';
+      ctx.font=(11/S.scale)+'px system-ui'; ctx.fillStyle='#c3d2ec';
       for(const n of nodes){
         const labDeg=S.scale<0.35?30:(S.scale<0.7?14:8);
         const show=n.node_id===S.spot||nodes.length<=40||(degree[n.node_id]||0)>=labDeg||(S.scale>1.1&&(degree[n.node_id]||0)>=3);
@@ -303,6 +309,15 @@ function renderGraph(kind,j){
   document.getElementById('greset-'+kind).onclick=()=>{initPositions(); fitView();};
   window.addEventListener('resize',resize);
 }
+
+/* header status pill: reflects GET /ready (public probe) */
+(function(){const el=document.getElementById('sysStatus'); if(!el)return;
+  const txt=el.querySelector('[data-sys="text"]');
+  fetch('/ready').then(r=>r.json()).then(j=>{
+    el.classList.add(j.ready?'ok':'down');
+    if(txt)txt.textContent=j.ready?'All systems live':'Degraded — see /ready';
+  }).catch(()=>{el.classList.add('down'); if(txt)txt.textContent='API unreachable';});
+})();
 
 /* deep-link: #ontology / #causal / #unified / #catalogue / #ask opens that tab */
 (function(){

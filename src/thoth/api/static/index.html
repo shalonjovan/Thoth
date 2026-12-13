@@ -4,28 +4,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Thoth — AI-First Statistical Intelligence</title>
-<link rel="stylesheet" href="/static/app.css?v=3">
+<meta name="description" content="Ask India's official statistics questions with traceable, validated answers.">
+<link rel="stylesheet" href="/static/app.css?v=4">
 </head>
 <body>
-<header><h1>Thoth — AI-First Statistical Intelligence</h1>
-<p>MoSPI CPI (base 2024=100) · Layer 1 data → Layer 2 semantics → Layer 3 answers with evidence</p></header>
-<nav>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">T</span>
+    <div class="brand-text">
+      <h1>Thoth</h1>
+      <p>AI-First Statistical Intelligence</p>
+    </div>
+  </div>
+  <div class="top-meta">
+    <span class="meta-pill">MoSPI CPI · base 2024=100</span>
+    <span class="status-pill" id="sysStatus"><span class="status-dot"></span><span data-sys="text">Checking status…</span></span>
+  </div>
+</header>
+<nav class="tabs" aria-label="Views">
   <button data-tab="ask" class="active">Ask</button>
   <button data-tab="ontology">Ontology graph</button>
   <button data-tab="causal">Causal graph</button>
   <button data-tab="unified">Unified knowledge graph</button>
   <button data-tab="catalogue">Catalogue</button>
 </nav>
-<main>
+<main class="shell">
   <section id="tab-ask">
-    <div class="card">
-      <textarea id="q" placeholder="Ask, e.g. What was the CPI inflation for All India in October 2026?"></textarea>
-      <div style="margin-top:.5rem"><button class="btn" id="askBtn">Ask</button>
-      <button class="btn secondary" id="yoyBtn" title="Resolve measure ambiguity explicitly">Assume YoY inflation</button> <button class="btn secondary" id="extBtn" title="If official data is missing, trigger Layer-1 web acquisition and cite only corroborated external estimates">Fetch external estimate</button></div>
-      <div class="chips" id="chips"></div>
+    <div class="card ask-card">
+      <p class="card-eyebrow">Ask the statistics</p>
+      <label class="visually-hidden" for="q">Question</label>
+      <textarea id="q" rows="3" placeholder="Ask, e.g. What was the CPI inflation for All India in October 2026?"></textarea>
+      <div class="actions">
+        <button class="btn" id="askBtn">Ask</button>
+        <button class="btn secondary" id="yoyBtn" title="Resolve measure ambiguity explicitly">Assume YoY inflation</button>
+        <button class="btn secondary" id="extBtn" title="If official data is missing, trigger Layer-1 web acquisition and cite only corroborated external estimates">Fetch external estimate</button>
+        <span class="hint">Ctrl / ⌘ + Enter to ask</span>
+      </div>
+      <div class="chips" id="chips" aria-label="Example questions"></div>
     </div>
     <div id="result" class="hidden">
-      <div class="card">
+      <div class="card answer-card">
         <span id="statusBadge" class="badge ANSWERED"></span>
         <div id="answerText" class="answer-text"></div>
       </div>
@@ -36,7 +54,7 @@
         <div class="card"><h3>Evidence <small>— observations behind every number</small></h3><div id="evidenceDiv">—</div></div>
         <div class="card"><h3>Calculations &amp; sources</h3><div id="calcDiv">—</div></div>
         <div class="card"><h3>Graph evidence <small>— relation ≠ evidence status</small></h3><div id="graphDiv">—</div></div>
-        <div class="card hidden" id="externalCard"><h3>External estimate <small>— web-acquired, unverified, never official</small></h3><div id="externalDiv">—</div></div>
+        <div class="card" id="externalCard"><h3>External estimate <small>— web-acquired, unverified, never official</small></h3><div id="externalDiv">—</div></div>
         <div class="card"><h3>Validation</h3><div id="validDiv">—</div></div>
       </div>
     </div>
@@ -46,8 +64,12 @@
   <section id="tab-causal" class="hidden"><div class="graphHost" data-graph="causal"></div></section>
   <section id="tab-unified" class="hidden"><div class="graphHost" data-graph="unified"></div></section>
   <section id="tab-catalogue" class="hidden"><div class="card"><h3>Dataset catalogue</h3><div id="catDiv">—</div>
-<button class="btn secondary" id="semJobBtn" style="margin-top:.6rem">Run semantic update (async job)</button>
+<button class="btn secondary" id="semJobBtn">Run semantic update (async job)</button>
 <span id="semJobStatus" class="muted"></span></div></section>
 </main>
-<script src="/static/app.js?v=3" defer></script>
+<footer class="site-footer">
+  <span>Thoth · Layer 1 data → Layer 2 semantics → Layer 3 answers with evidence</span>
+  <span class="footer-links"><a href="/docs">API docs</a><a href="/ready">Status</a><a href="/catalogue">Catalogue JSON</a></span>
+</footer>
+<script src="/static/app.js?v=4" defer></script>
 </body></html>
