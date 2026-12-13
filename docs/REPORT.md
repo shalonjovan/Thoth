@@ -100,10 +100,14 @@ Tamil Nadu × Combined) so startup stays bounded.
   balance empty); a deterministic regex extractor is active meanwhile.
   Activation is a balance top-up — zero code change (keys reload from
   env/.env per request).
-- LangSmith tracing is wired but inactive (no API key available);
-  AGMARKNET mandi prices are captcha/key-gated upstream
-  (`TOKEN_OR_CAPTCHA_REQUIRED`, probed live) — its connector is built,
-  unit-tested, and activates with one env var.
+- LangSmith tracing is wired but inactive (no API key available).
+  Mandi prices are live via the data.gov.in Agmarknet resource API
+  (registered key; Dec-2026 snapshot ingested as mean modal ₹/kg by
+  state — the resource is a rolling current-day snapshot, so history
+  accumulates only from daily ingests going forward). The Agmarknet 2.0
+  portal API remains captcha-gated upstream
+  (`TOKEN_OR_CAPTCHA_REQUIRED`, probed live) — its connector is built
+  and unit-tested for when a captcha token is available.
 - The 3-minute demo video is recorded by the author from `docs/DEMO.md`
   (runbook + two demo questions, incl. one handled failure).
 

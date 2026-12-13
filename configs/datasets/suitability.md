@@ -133,3 +133,22 @@ tests/evals seed only recorded real IMD TN data.
   page slug undiscoverable after probing (index 403; candidate slugs 404).
   Andaman historical coverage therefore remains the labelled IMD Pune
   gridded bounding-box estimate (2015-2024) + national file (2026-08+).
+
+## Update 2026-12-14 (data.gov.in key received — mandi prices LIVE)
+
+- Registered data.gov.in API key received and verified live: valid on
+  `api.data.gov.in/resource/*` (200 with key, 400 without). Agmarknet 2.0
+  portal API still returns `TOKEN_OR_CAPTCHA_REQUIRED` with the key
+  (captcha-token gated by design) — that connector remains built/tested
+  but inactive.
+- **Activated instead:** the data.gov.in Agmarknet resource
+  `9ef84268-d588-465a-a308-a864a43d0070` ("Current Daily Price of Various
+  Commodities from Various Markets (Mandi)") via new
+  `DatagovMandiConnector` (`datagov_mandi_monthly`): 9,237 market records
+  for arrival_date 13/12/2026; Onion aggregated per state as mean modal
+  price ₹/quintal→₹/kg (17 states, e.g. Tamil Nadu ₹53.98/kg over 320
+  markets). Resource semantics: rolling current-day snapshot — monthly
+  periods accumulate only via repeated daily ingests, no historical
+  backfill exists in this resource (recorded honestly in spec/connector).
+- IR routing verified: "onion modal price in Tamil Nadu in December 2026"
+  answers from `datagov_mandi_monthly` with ₹/kg value + evidence bundle.
