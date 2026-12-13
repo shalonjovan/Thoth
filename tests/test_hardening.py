@@ -90,3 +90,17 @@ def test_download_connector_parses_csv():
     res = conn.fetch(spec)
     assert res.status == FetchStatus.SUCCESS
     assert res.records[0]["measures"] == {"RAINFALL_MM": 123.4}
+
+
+def test_ui_static_assets_declared_as_package_data():
+    """Regression: installed wheels/Docker images omitted api/static, so
+    GET / fell back to a bare <h1>Thoth</h1> and /static/* 404'd."""
+    import pathlib
+    import tomllib
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    cfg = tomllib.loads((root / "pyproject.toml").read_text())
+    pkg_data = cfg["tool"]["setuptools"]["package-data"]
+    assert pkg_data["thoth.api"] == ["static/*.html", "static/*.css", "static/*.js"]
+    for name in ("index.html", "app.css", "app.js"):
+        assert (root / "src" / "thoth" / "api" / "static" / name).is_file(), name
