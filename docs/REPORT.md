@@ -48,12 +48,12 @@ instead of guessing.
   CPI does not publish) is stored separately from official data and cited
   only as a corroborated estimate when ≥3 independent domains agree.
 
-## 2. Must-pass gates (PDF §4) — verified 14 Dec 2026
+## 2. Must-pass gates (PDF §4) — verified 16 Dec 2026
 
 | Gate | Result | Evidence |
 |---|---|---|
-| Runs from README < 15 min | **Pass — 233 s** | Fresh `git clone` → cold `docker compose build` (52 s) → `up` → `/ready` 200 at t=220 s → four `/ask` checks pass at t=233 s. First start live-ingests the CPI anchor from eSankhyiki. |
-| Four check values reproduced | **Pass — 4/4** | All India Oct-2026 110.05/6.09 % (provisional); Sep-2026 109.49/5.54 % (final); Food & beverages Oct-2026 112.78/8.51 %; Tamil Nadu Oct-2026 111.01/7.29 %. Verified live on a fresh clone and on the main deployment. |
+| Runs from README < 15 min | **Pass — 281 s** | Fresh `git clone` → cold `docker compose build --no-cache` (128 s) → `up` → `/ready` 200 at t=281 s including first-start anchor ingest. |
+| Four check values reproduced | **Pass — 4/4** | All India Oct-2026 110.05/6.09 % (provisional); Sep-2026 109.49/5.54 % (final); Food & beverages Oct-2026 112.78/8.51 %; Tamil Nadu Oct-2026 111.01/7.29 %. Verified live on a fresh clone and on the main deployment. The assignment fixture is pinned as a `golden:` release (as on 3 Dec 2026); when the live API later revised the Oct-2026 index to 110.06 (16 Dec 2026), both versions were preserved and the answer showed the fixture value with an explicit source-revision note. |
 | No secrets committed | **Pass** | Tracked-file scan: no key patterns, no `.env`/DB/key files. `.gitignore` covers secrets, local DBs, raw data. All credentials are env/.env-only and hot-swappable. |
 
 One-command setup (README): `THOTH_POSTGRES_PASSWORD=<local-dev> docker compose up --build -d`
@@ -64,7 +64,7 @@ Tamil Nadu × Combined) so startup stays bounded.
 
 ## 3. Evaluation results
 
-- **Unit/integration suite:** 147 passed, 1 skipped (`PYTHONPATH=src pytest -q`).
+- **Unit/integration suite:** 154 passed, 1 skipped (`PYTHONPATH=src pytest -q`).
 - **Golden set** (`evals/golden_questions.json`, 32 questions incl. the
   four assignment benchmarks): **32/32 deterministic** — must-pass 4/4,
   factual 4/4, trend 4/4, hierarchy 4/4, quality 2/2, refusal 3/3,
@@ -88,6 +88,12 @@ Tamil Nadu × Combined) so startup stays bounded.
 - Oct-2026 is provisional until the 14 Dec 2026 release; the catalogue
   derives provisional periods from release vintages, not a hard-coded
   calendar, and answers say so.
+- The live MoSPI API revised the Oct-2026 All India Combined index from
+  110.05 to 110.06 between 9 and 16 Dec 2026 (inflation unchanged at
+  6.09 %). Per the brief, the 3-Dec-2026 values are pinned as the golden
+  fixture release and the live source version is stored as a linked
+  revision (`revision_of`); answers reproduce 110.05 and explicitly cite
+  the 110.06 live revision instead of silently swapping the value.
 - IMD coverage is uneven by source: NWIC packages cover most states;
   Lakshadweep/J&K use official IMD Pune subdivision series; Andaman's
   historical series exists only as a labelled gridded areal estimate

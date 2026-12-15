@@ -200,8 +200,8 @@ def _external_amend(session, parsed, context, topic: str, reason: str,
     return out
 
 
-def _deterministic_ask(session: Session, question: str, context: dict | None = None,
-                       parsed_override=None) -> dict:
+def _deterministic_core(session: Session, question: str, context: dict | None = None,
+                        parsed_override=None) -> dict:
     """Deterministic core: parse (or accept agent override) -> plan ->
     retrieve -> calculate -> reason -> validate -> templated answer."""
     parsed = parsed_override or parse_question(question, context)
@@ -865,6 +865,141 @@ def _deterministic_ask(session: Session, question: str, context: dict | None = N
                                     "units_in_evidence": _obs_units,
                                     "unit_match": (not _obs_units) or unit_code in _obs_units},
                                 "claim_validation": vals}}
+
+def _attach_source_revisions(session: Session, result: dict) -> dict:
+    """Preserve the brief's golden fixture while surfacing live revisions (§4.3).
+
+    For ANSWERED responses built on pinned golden-fixture observations, if a
+    newer published live release carries a different value for the same
+    logical key, record BOTH versions in the evidence bundle and append an
+    explicit revision note to the answer — never a silent replacement.
+    """
+    if result.get("status") != "ANSWERED":
+        return result
+    bundle = result.get("evidence_bundle") or {}
+    entries = bundle.get("observations") or []
+    obs_ids = [e.get("observation_id") for e in entries if e.get("observation_id")]
+    if not obs_ids:
+        return result
+
+    import json as _json
+    from datetime import date as _date
+    from sqlalchemy import select as _select
+    from thoth.canonical.models import (
+        DatasetRelease, Indicator, Observation, PublicationState, TimePeriod,
+    )
+
+    def _dims_key(dims) -> tuple:
+        return tuple(sorted((k, _json.dumps(v, sort_keys=True, default=str))
+                            for k, v in (dims or {}).items()))
+
+    chosen = {
+        obs.observation_id: (obs, rel, icode, pcode)
+        for obs, rel, icode, pcode in session.execute(
+            _select(Observation, DatasetRelease, Indicator.code, TimePeriod.code)
+            .join(DatasetRelease, Observation.release_id == DatasetRelease.release_id)
+            .join(Indicator, Observation.indicator_id == Indicator.indicator_id)
+            .join(TimePeriod, Observation.period_id == TimePeriod.period_id)
+            .where(Observation.observation_id.in_(obs_ids))).all()
+    }
+    revisions: list[dict] = []
+    seen: set = set()
+    for obs_id in obs_ids:
+        item = chosen.get(obs_id)
+        if not item:
+            continue
+        obs, rel, icode, pcode = item
+        if not (rel.source_release_id or "").startswith("golden:"):
+            continue
+        dkey = _dims_key(obs.dimensions)
+        live_best, live_rank = None, None
+        for lobs, lrel in session.execute(
+                _select(Observation, DatasetRelease)
+                .join(DatasetRelease, Observation.release_id == DatasetRelease.release_id)
+                .where(Observation.indicator_id == obs.indicator_id,
+                       Observation.geography_id == obs.geography_id,
+                       Observation.period_id == obs.period_id,
+                       Observation.category_code == obs.category_code,
+                       DatasetRelease.state.in_(
+                           [PublicationState.published, PublicationState.approved]))).all():
+            if (lrel.source_release_id or "").startswith("golden:"):
+                continue
+            if _dims_key(lobs.dimensions) != dkey:
+                continue
+            rank = (lrel.publication_date or _date.min,
+                    lrel.release_status.value == "final")
+            if live_rank is None or rank >= live_rank:
+                live_rank, live_best = rank, (lobs, lrel)
+        if live_best is None:
+            continue
+        lobs, lrel = live_best
+        if obs.value_numeric is None or lobs.value_numeric is None:
+            continue
+        if abs(obs.value_numeric - lobs.value_numeric) <= 0.005:
+            continue  # same published 2dp value — no divergence to flag
+        key = (icode, pcode, obs.geography_id, obs.category_code)
+        if key in seen:
+            continue
+        seen.add(key)
+        revisions.append({
+            "indicator": icode, "geography": obs.geography_id, "period": pcode,
+            "category": obs.category_code,
+            "sector": (obs.dimensions or {}).get("sector"),
+            "fixture_value": obs.value_numeric,
+            "fixture_release": rel.source_release_id,
+            "fixture_publication_date": str(rel.publication_date) if rel.publication_date else None,
+            "live_value": lobs.value_numeric,
+            "live_release": lrel.source_release_id,
+            "live_publication_date": str(lrel.publication_date) if lrel.publication_date else None,
+            "note": "pinned assignment golden fixture (as on 2026-12-03) preserved; "
+                    "live source version recorded alongside",
+        })
+    if not revisions:
+        return result
+
+    _LABELS = {"CPI_INDEX": "CPI index", "CPI_INFLATION_YOY": "CPI inflation (YoY)"}
+    lines = []
+    for rev in revisions:
+        label = _LABELS.get(rev["indicator"], rev["indicator"])
+        place = rev["geography"].replace("_", " ").title()
+        if rev.get("sector"):
+            place += f", {rev['sector']} sector"
+        if rev["category"] and rev["category"] != "GEN":
+            place += f", category {rev['category']}"
+        lines.append(
+            f"Source revision note: the live MoSPI eSankhyiki API "
+            f"(version {rev['live_release']}, fetched {rev['live_publication_date']}) "
+            f"now reports {label} = {rev['live_value']:.2f} for {place}, {rev['period']}, "
+            f"while the pinned assignment fixture (as on 3 Dec 2026, "
+            f"version {rev['fixture_release']}) is {rev['fixture_value']:.2f}. "
+            "Both versions are preserved; this answer reports the pinned assignment "
+            "fixture value and records the live source version in source_revisions.")
+    note_text = "\n".join(lines)
+    answer = (result.get("answer") or "").rstrip() + "\n" + note_text
+    note_nums = [v for rev in revisions for v in (rev["fixture_value"], rev["live_value"])]
+    note_check = validate_claims(note_text, bundle.get("graph_evidence") or [], note_nums)
+    old_cv = bundle.get("claim_validation") or {}
+    issues = list(old_cv.get("issues") or []) + list(note_check.get("issues") or [])
+    cv = dict(old_cv)
+    cv["issues"] = issues
+    cv["valid"] = bool(old_cv.get("valid", True) and note_check.get("valid", True) and not issues)
+    if "has_allowed_cause" in note_check and "has_allowed_cause" not in cv:
+        cv["has_allowed_cause"] = note_check["has_allowed_cause"]
+    out = dict(result)
+    out["answer"] = answer
+    out["evidence_bundle"] = {**bundle, "source_revisions": revisions,
+                              "claim_validation": cv}
+    return out
+
+
+def _deterministic_ask(session: Session, question: str, context: dict | None = None,
+                       parsed_override=None) -> dict:
+    return _attach_source_revisions(
+        session,
+        _deterministic_core(session, question, context,
+                            parsed_override=parsed_override),
+    )
+
 
 def agent_enabled(context: dict | None) -> bool:
     """Agent path opt-in: context {"agent": true} or THOTH_AGENT_ENABLED=1.

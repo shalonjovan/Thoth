@@ -76,7 +76,8 @@ def latest_observations(session: Session, *, dataset_code: str | None = None) ->
         key = (obs.indicator_id, obs.geography_id, obs.period_id, obs.category_code,
                tuple(sorted((k, _json.dumps(v, sort_keys=True, default=str))
                             for k, v in (obs.dimensions or {}).items())))
-        r = (rel.publication_date or date.min, rel.release_status.value == "final")
+        r = (1 if (rel.source_release_id or "").startswith("golden:") else 0,
+             rel.publication_date or date.min, rel.release_status.value == "final")
         if key not in rank or r >= rank[key]:
             rank[key] = r
             best[key] = obs

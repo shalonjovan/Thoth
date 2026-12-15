@@ -39,7 +39,7 @@ sources corroborate, labelled "not official".
   four PDF check values in **233 seconds** (110.05/6.09 · 109.49/5.54 ·
   112.78/8.51 · TN 111.01/7.29)
 - **Golden eval:** 32/32 questions (factual, trend, hierarchy, refusal,
-  causal, ambiguity) · **Suite:** 147 tests pass
+  causal, ambiguity) · **Suite:** 154 tests pass
 - No secrets in the repo (scanned; env-only credentials)
 
 ## Slide 7 — A failure, handled live

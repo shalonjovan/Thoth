@@ -54,6 +54,13 @@ function renderAnswer(j){
     obs.slice(0,60).map(o=>'<tr><td>'+esc(o.period||'')+'</td><td>'+esc(o.value)+'</td><td>'+esc(o.unit||'')+'</td><td>'+esc(o.release_status||'')+'</td><td><code>'+esc((o.observation_id||'').slice(0,12))+'…</code></td></tr>').join('')+
     (obs.length>60?'<tr><td colspan="5" class="muted">… '+(obs.length-60)+' more</td></tr>':'')+'</table>'
     :'<span class="muted">No observations (see plan / missing data).</span>';
+  const revs=ev.source_revisions||[];
+  if(revs.length){
+    document.getElementById('evidenceDiv').innerHTML+='<p class="muted"><strong>Preserved source revision</strong> — pinned assignment fixture (as on 3 Dec 2026) and live source version kept side by side:</p>'+
+      '<table><tr><th>Indicator</th><th>Period · geography</th><th>Fixture value</th><th>Live source value</th><th>Live fetched</th></tr>'+
+      revs.map(r=>'<tr><td>'+esc(r.indicator)+'</td><td>'+esc(r.period)+' · '+esc(r.geography)+'</td><td>'+esc(r.fixture_value)+'</td><td>'+esc(r.live_value)+'</td><td>'+esc(r.live_publication_date||'—')+'</td></tr>').join('')+
+      '</table>';
+  }
   const ctx=ev.context||{};
   const rels=((ctx.releases||{}).releases)||[];
   const relCounts={}; rels.forEach(r=>{relCounts[r.status]=(relCounts[r.status]||0)+1;});

@@ -39,6 +39,36 @@ def _period(period_code: str) -> TimePeriod:
                       frequency="monthly", label=period_code)
 
 
+def _release_value_map(session, release_id: str) -> dict:
+    """Logical key -> value for every observation in a release."""
+    import json as _json
+
+    rows = session.execute(
+        select(Observation, Indicator.code, TimePeriod.code)
+        .join(Indicator, Observation.indicator_id == Indicator.indicator_id)
+        .join(TimePeriod, Observation.period_id == TimePeriod.period_id)
+        .where(Observation.release_id == release_id)).all()
+    out = {}
+    for obs, icode, pcode in rows:
+        key = (icode, obs.geography_id, pcode, obs.category_code,
+               tuple(sorted((k, _json.dumps(v, sort_keys=True, default=str))
+                            for k, v in (obs.dimensions or {}).items())))
+        out[key] = obs.value_numeric
+    return out
+
+
+def _values_differ(a: dict, b: dict) -> bool:
+    """True when two release snapshots disagree on any overlapping key."""
+    for key in a.keys() & b.keys():
+        va, vb = a[key], b[key]
+        if va is None or vb is None:
+            if va is not vb:
+                continue
+        elif abs(va - vb) > 1e-9:
+            return True
+    return False
+
+
 def _slug(s: str) -> str:
     return "".join(c if c.isalnum() else "_" for c in s.upper()).strip("_")
 
@@ -168,11 +198,16 @@ class IngestionService:
 
         payload_hash = hashlib.sha256(result.raw_payload).hexdigest()
         run.payload_hash = payload_hash
+        # Pinned assignment-fixture releases carry an explicit label (brief
+        # §4.3: preserve the golden fixture, never silently replace it);
+        # ordinary ingestions stay content-addressed by payload hash.
+        release_label = (params or {}).get("release_label")
+        expected_srid = release_label or f"sha256:{payload_hash[:16]}"
         # Idempotency: identical payload already ingested for this dataset
         existing = s.scalar(select(RawSnapshot).where(RawSnapshot.content_hash == payload_hash))
         already = s.scalar(select(DatasetRelease).where(
             DatasetRelease.dataset_id == ds.dataset_id,
-            DatasetRelease.source_release_id == f"sha256:{payload_hash[:16]}"))
+            DatasetRelease.source_release_id == expected_srid))
         if existing is not None and already is not None:
             run.status = "NO_NEW_RELEASE"
             run.fetched = len(result.records)
@@ -209,10 +244,17 @@ class IngestionService:
         _declared = (params or {}).get("release_status")
         rel_status = (ReleaseStatus.final if _declared == "final"
                       else ReleaseStatus.provisional)
+        _pub_raw = (params or {}).get("publication_date")
+        if isinstance(_pub_raw, date):
+            pub_date = _pub_raw
+        elif _pub_raw:
+            pub_date = date.fromisoformat(str(_pub_raw))
+        else:
+            pub_date = date.today()
         release = DatasetRelease(
             dataset_id=ds.dataset_id,
-            source_release_id=f"sha256:{payload_hash[:16]}",
-            publication_date=date.today(),
+            source_release_id=expected_srid,
+            publication_date=pub_date,
             reference_period_start=_period(periods[0]).start_date if periods else None,
             reference_period_end=_period(periods[-1]).end_date + __import__("datetime").timedelta(days=0) if periods else None,
             release_status=rel_status,
@@ -238,6 +280,17 @@ class IngestionService:
                     unit_code=ind.unit_code, dimensions=rec.get("dimensions") or {},
                     quality_flags=rec.get("quality_flags") or [],
                     source_record_id=rec.get("source_record_id")))
+        s.flush()
+        if not release_label:
+            # A live source version that disagrees with a pinned golden
+            # fixture is linked as a revision (both vintages preserved).
+            golden_rel = s.scalar(select(DatasetRelease).where(
+                DatasetRelease.dataset_id == ds.dataset_id,
+                DatasetRelease.source_release_id.like("golden:%")))
+            if golden_rel is not None and golden_rel.release_id != release.release_id:
+                if _values_differ(_release_value_map(s, golden_rel.release_id),
+                                  _release_value_map(s, release.release_id)):
+                    release.revision_of = golden_rel.release_id
         s.add(Transformation(
             name=f"ingest:{spec.dataset_code}", version=connector.version,
             input_release_ids=[snap.snapshot_id], output_release_id=release.release_id,
@@ -248,6 +301,10 @@ class IngestionService:
                          f"sources={getattr(connector, 'source_manifest', None)} "
                          f"raw snapshot sha256:{payload_hash[:16]}; "
                          f"release_status={rel_status.value}; periods {periods[0] if periods else '?'}..{periods[-1] if periods else '?'}; "
+                         + (f"pinned assignment golden fixture label={release_label} "
+                            "(assignment snapshot as on 2026-12-03, recorded live "
+                            "2026-12-09; both fixture and live source versions preserved); "
+                            if release_label else "")
                          + (f"PARTIAL LOAD ({result.errors[:2]}); missing slices absent, not interpolated; "
                             if _partial else "")
                          + "no aggregation/interpolation applied")))

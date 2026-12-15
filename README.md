@@ -39,6 +39,13 @@ curl -s -X POST http://127.0.0.1:8000/ask -H 'Content-Type: application/json' \
 | All India · Combined Food and beverages | Oct 2026 | 112.78 | 8.51% |
 | Tamil Nadu · Combined CPI (General) | Oct 2026 | 111.01 | 7.29% |
 
+These four values are pinned as the assignment golden fixture (recorded
+live snapshot, values as on 3 Dec 2026). MoSPI's API is live and may later
+revise a value: the platform preserves both vintages — the pinned fixture
+stays the canonical check value, and any differing live fetch is stored as
+a linked revision surfaced in the answer and evidence ledger (never a
+silent replacement).
+
 Open http://127.0.0.1:8000 for the UI. NVIDIA Auto Ontology is an optional
 separate stack: `/ready` reports whether it is reachable, but readiness only
 gates on the database.

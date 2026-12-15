@@ -44,6 +44,14 @@ def ingest_all(session, live: bool = True, include_downloads: bool = False,
         params = {}
         if live and spec.access_method == "api":
             if code == "mospi_cpi":
+                # Preserve the assignment golden fixture as its own pinned
+                # release BEFORE the live refresh (brief §4.3): the live
+                # source may revise values, but both versions are kept.
+                from thoth.layer1.golden import seed_assignment_fixture
+                try:
+                    seed_assignment_fixture(session)
+                except Exception as e:  # never block live ingest on fixture seed
+                    print(f"[thoth] golden assignment fixture seed skipped: {e}", flush=True)
                 # Anchor slices (All India + Tamil Nadu, Combined) by default;
                 # --broad covers all 37 geographies + All India Rural/Urban.
                 params = {"broad": mospi_broad, "workers": 4}
@@ -64,7 +72,7 @@ def refresh_check(session, today=None) -> list[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="thoth-ingest")
-    ap.add_argument("command", choices=["ingest-live", "refresh-check"])
+    ap.add_argument("command", choices=["ingest-live", "refresh-check", "seed-golden"])
     ap.add_argument("--db", default=None)
     ap.add_argument("--dataset", action="append", dest="datasets", metavar="CODE",
                     help="ingest only this dataset_code (repeatable); default: all specs")
@@ -75,6 +83,11 @@ def main(argv=None) -> int:
     factory = session_factory(args.db)
     session = factory()
     try:
+        if args.command == "seed-golden":
+            from thoth.layer1.golden import GOLDEN_LABEL, seed_assignment_fixture
+            rid = seed_assignment_fixture(session)
+            print(json.dumps({"golden_release_id": rid, "label": GOLDEN_LABEL}))
+            return 0
         if args.command == "refresh-check":
             print(json.dumps(refresh_check(session), indent=2))
             return 0

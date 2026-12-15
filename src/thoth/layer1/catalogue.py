@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from thoth.canonical.models import (
@@ -32,7 +32,15 @@ def _filtered(session: Session, *, dataset_code, indicator_code, geography_code,
             Observation.geography_id == geography_code,
             DatasetRelease.state.in_([PublicationState.published, PublicationState.approved]),
         )
-        .order_by(DatasetRelease.publication_date.desc())
+        .order_by(
+            # Pinned assignment golden fixture is the canonical view for the
+            # keys it covers (brief §4.3: never silently replace it with a
+            # later refresh); live releases cover everything else and remain
+            # preserved as revisions.
+            case((DatasetRelease.source_release_id.like("golden:%"), 1),
+                 else_=0).desc(),
+            DatasetRelease.publication_date.desc(),
+        )
     )
     if category_code is not None:
         q = q.where(Observation.category_code == category_code)

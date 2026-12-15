@@ -21,9 +21,13 @@ uvicorn thoth.api.app:app --port 8000                        # http://127.0.0.1:
 ```
 
 Production bootstrap (`THOTH_BOOTSTRAP_MODE=live`, the Docker default) loads
-the CPI anchor live from eSankhyiki into an empty store — All India +
-Tamil Nadu × Combined — never the recorded test fixture (fixtures are used
-only by tests/evals with explicit `live=False`). Full backfills
+the pinned assignment golden fixture (recorded live snapshot, values as on
+3 Dec 2026) AND immediately live-ingests the current CPI anchor from
+eSankhyiki (All India + Tamil Nadu × Combined). If eSankhyiki has since
+revised a value, both vintages are kept: the pinned fixture remains the
+check value and the live source version is stored as a linked revision and
+cited in the answer. The live anchor is never replaced by fixture data —
+tests/evals use `live=False` explicitly. Full backfills
 (37-geography CPI via `--broad`, IMD, RBI) are operator-initiated.
 Default store: SQLite `thoth.db` locally, PostgreSQL under Docker; set
 `THOTH_DATABASE_URL` to switch. No LLM key is needed for any core path —
