@@ -594,6 +594,17 @@ def _deterministic_core(session: Session, question: str, context: dict | None = 
                 bundle_extra = {"observations": _obs_bundle(irows, session),
                                 "calculations": ["YoY absent in source for window; index trend reported instead"]}
                 rows = irows  # skip the both-measures block below
+                # The reported series is now CPI_INDEX, not CPI_INFLATION_YOY:
+                # keep downstream metadata/explainers consistent with the
+                # observations actually returned so index levels are never
+                # described as percentage inflation.
+                ind = "CPI_INDEX"
+                _det = next((d for d in ds_entry.get("indicator_details") or []
+                             if d["code"] == ind), {})
+                unit_code = _det.get("unit", "")
+                unit_label = _UNIT_DISPLAY.get(unit_code) or _det.get("unit_label") or unit_code
+                diff_unit = {"percent": "percentage points", "index_points": "index points",
+                             "mm": "mm"}.get(unit_code) or _det.get("unit_label") or unit_code or "units"
                 single_month = False
         if rows and single_month and "CPI_INDEX" not in ds_indicators:
             r0 = rows[0]
@@ -644,7 +655,7 @@ def _deterministic_core(session: Session, question: str, context: dict | None = 
         elif not rows:
             return {**base, "status": "ABSTAIN", "answer": "No loaded series for that selection.",
                     "evidence_bundle": {**base["evidence_bundle"], "reason": "empty_series"}}
-        elif not (ind == "CPI_INFLATION_YOY" and bundle_extra.get("observations")):
+        elif not bundle_extra.get("observations"):
             t = stats.trend_summary(rows)
             computed = [t["start_value"], t["end_value"], t["change"], t["min"]["value"], t["max"]["value"]]
             answer = (f"{label} for {cat_name}, {geo}{sector_suffix}: {t['start']} = {t['start_value']:.2f} to "

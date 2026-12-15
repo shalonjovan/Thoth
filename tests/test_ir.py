@@ -66,6 +66,18 @@ def test_year_only_question_answers(session):
     assert "not published" in r["answer"] or "2025" in r["answer"]
 
 
+def test_year_only_fallback_explains_index_not_percent(session):
+    r = ask(session, "Inflation rate of India in 2025")
+    assert r["status"] == "ANSWERED", r
+    assert "not published" in r["answer"]
+    assert "CPI inflation, YoY (%) for" not in r["answer"]
+    assert "101.67%" not in r["answer"]
+    assert "₹201.67" not in r["answer"]
+    assert "index sets the average price level in 2024 to 100" in r["answer"]
+    assert r["evidence_bundle"]["data_validation"]["expected_unit"] == "index_points"
+    assert r["evidence_bundle"]["plain_language_explanation"].startswith("In simple terms: the index")
+
+
 def test_no_period_defaults_to_latest_month(session):
     r = ask(session, "What is the CPI inflation for All India?")
     assert r["status"] == "ANSWERED", r
