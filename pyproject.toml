@@ -26,6 +26,6 @@ thoth-ingest = "thoth.layer1.cli:main"
 where = ["src"]
 [tool.setuptools.package-data]
 "thoth" = ["py.typed"]
-"thoth.api" = ["static/*.html", "static/*.css", "static/*.js"]
+"thoth.api" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]

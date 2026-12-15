@@ -101,6 +101,21 @@ def test_ui_static_assets_declared_as_package_data():
     root = pathlib.Path(__file__).resolve().parents[1]
     cfg = tomllib.loads((root / "pyproject.toml").read_text())
     pkg_data = cfg["tool"]["setuptools"]["package-data"]
-    assert pkg_data["thoth.api"] == ["static/*.html", "static/*.css", "static/*.js"]
-    for name in ("index.html", "app.css", "app.js"):
+    assert pkg_data["thoth.api"] == ["static/*.html", "static/*.css", "static/*.js", "static/*.svg"]
+    for name in ("index.html", "app.css", "app.js", "favicon.svg"):
         assert (root / "src" / "thoth" / "api" / "static" / name).is_file(), name
+
+
+def test_compose_services_survive_host_restart():
+    """Regression: postgres had no restart policy, so after a host/Docker
+    restart it stayed down while thoth restarted into a DNS-failure loop."""
+    import pathlib
+    import yaml
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    compose = yaml.safe_load((root / "docker-compose.yml").read_text())
+    for svc in ("postgres", "thoth"):
+        assert compose["services"][svc].get("restart") == "unless-stopped", svc
+    # data must live in named volumes, never host paths or container layers
+    assert compose["services"]["postgres"]["volumes"] == ["thoth-pgdata:/var/lib/postgresql/data"]
+    assert compose["services"]["thoth"]["volumes"] == ["thoth-data:/app/data"]

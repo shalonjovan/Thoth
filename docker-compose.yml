@@ -15,6 +15,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U thoth -d thoth"]
       interval: 5s
       retries: 12
+    restart: unless-stopped
 
   thoth:
     build: .
