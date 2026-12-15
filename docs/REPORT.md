@@ -52,7 +52,7 @@ instead of guessing.
 
 | Gate | Result | Evidence |
 |---|---|---|
-| Runs from README < 15 min | **Pass — 281 s** | Fresh `git clone` → cold `docker compose build --no-cache` (128 s) → `up` → `/ready` 200 at t=281 s including first-start anchor ingest. |
+| Runs from README < 15 min | **Pass — 230 s** | Fresh `git clone` → cold `docker compose build --no-cache` (83 s) → `up` → `/ready` 200 at t=230 s including first-start golden-fixture load, live anchor ingest and graph build. |
 | Four check values reproduced | **Pass — 4/4** | All India Oct-2026 110.05/6.09 % (provisional); Sep-2026 109.49/5.54 % (final); Food & beverages Oct-2026 112.78/8.51 %; Tamil Nadu Oct-2026 111.01/7.29 %. Verified live on a fresh clone and on the main deployment. The assignment fixture is pinned as a `golden:` release (as on 3 Dec 2026); when the live API later revised the Oct-2026 index to 110.06 (16 Dec 2026), both versions were preserved and the answer showed the fixture value with an explicit source-revision note. |
 | No secrets committed | **Pass** | Tracked-file scan: no key patterns, no `.env`/DB/key files. `.gitignore` covers secrets, local DBs, raw data. All credentials are env/.env-only and hot-swappable. |
 
