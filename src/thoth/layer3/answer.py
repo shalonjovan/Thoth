@@ -20,6 +20,7 @@ from thoth.layer2.graph.traverse import edges as graph_edges
 from thoth.layer3 import statistics as stats
 from thoth.layer3.llm import phraser
 from thoth.layer3.planning import plan_query
+from thoth.layer3.trace import TraceRecorder, attach, merge_agent_trace
 from thoth.layer3.understanding import parse_question
 from thoth.layer3.validation import validate_claims
 
@@ -202,12 +203,54 @@ def _external_amend(session, parsed, context, topic: str, reason: str,
 
 def _deterministic_core(session: Session, question: str, context: dict | None = None,
                         parsed_override=None) -> dict:
+    """Run the deterministic core with a side-channel trace attached.
+
+    The trace is collected by the implementation and never changes a value
+    or a control-flow decision; it only records what already happened."""
+    tr = TraceRecorder()
+    result = _deterministic_core_impl(session, question, context,
+                                      parsed_override=parsed_override, tr=tr)
+    try:
+        bundle = result.get("evidence_bundle") or {}
+        cv = bundle.get("claim_validation")
+        if isinstance(cv, dict):
+            tr.add("validation", "claim_validation", "Claim validation",
+                   status="ok" if cv.get("valid") else "warn",
+                   detail={"valid": cv.get("valid") or False,
+                           "issues": cv.get("issues") or []})
+        status = result.get("status")
+        tr.add("validation", "terminal", f"Answer status: {status}",
+               status="ok" if status in ("ANSWERED", "ANSWERED_EXTERNAL") else "warn",
+               detail={"status": status})
+    except Exception:
+        pass
+    return attach(result, tr)
+
+
+def _deterministic_core_impl(session: Session, question: str, context: dict | None = None,
+                             parsed_override=None, tr: TraceRecorder | None = None) -> dict:
     """Deterministic core: parse (or accept agent override) -> plan ->
     retrieve -> calculate -> reason -> validate -> templated answer."""
+    tr = tr or TraceRecorder()
+    tr.add("layer3", "question", "Question received", detail={"question": question})
     parsed = parsed_override or parse_question(question, context)
     parsed.category_code = _resolve_category(session, question, parsed)
+    tr.add("layer3", "understood", "Question understood",
+           detail={"intent": parsed.intent, "measurement": parsed.measurement,
+                   "indicator": parsed.indicator, "geography": parsed.geography_code,
+                   "category": parsed.category_code, "sector": parsed.sector,
+                   "period_start": parsed.period_start, "period_end": parsed.period_end,
+                   "ambiguities": getattr(parsed, "ambiguities", [])},
+           refs={"geography": parsed.geography_code, "category": parsed.category_code})
     cat = catalogue(session)
     plan = plan_query(parsed, cat)
+    tr.add("layer3", "plan", "Plan constructed",
+           detail={"intent": plan.intent, "primary_dataset": plan.primary_dataset,
+                   "indicator": plan.indicator_code, "operations": plan.operations,
+                   "semantic_traversal_required": plan.semantic_traversal_required,
+                   "missing_datasets": plan.missing_datasets,
+                   "clarification_needed": plan.clarification_needed},
+           refs={"dataset": plan.primary_dataset, "indicator": plan.indicator_code})
     DS = plan.primary_dataset or "mospi_cpi"  # fallback only when catalogue is empty
     base = {"question": question, "parsed_query": parsed.model_dump(),
             "plan": plan.model_dump(), "evidence_bundle": {"context": _ctx(session, plan)}}
@@ -298,6 +341,38 @@ def _deterministic_core(session: Session, question: str, context: dict | None = 
     sector_suffix = f", {sec_f} sector" if sec_f else " (all sectors)"
     src_name = "MoSPI eSankhyiki CPI" if ind.startswith("CPI") else f"{DS} dataset"
 
+    # Layer 2: the concrete semantic variable and ontology nodes that the
+    # deterministic resolution settled on (recorded, never re-decided here).
+    tr.add("layer2", "semantic_variable", "Semantic variable resolved",
+           detail={"dataset": DS, "indicator": ind, "indicator_label": label,
+                   "category": cat_code, "category_name": cat_name,
+                   "sector": sec_f, "unit": unit_code},
+           refs={"nodes": [f"cpt:indicator:{ind}", f"cpt:category:{cat_code}",
+                           f"cpt:dataset:{DS}", f"cpt:geography:{geo}"]})
+    tr.add("layer2", "ontology_node", "Ontology hierarchy consulted",
+           detail={"loaded_nodes": len(_nodes), "selected": cat_code,
+                   "selected_name": cat_name,
+                   "parent": (_nodes.get(cat_code) or {}).get("parent_code"),
+                   "level": (_nodes.get(cat_code) or {}).get("level")},
+           refs={"nodes": [f"cpt:category:{cat_code}"]})
+
+    def record_retrieval(extra, dataset=None, indicator=None, category=None):
+        """Record what Layer 1 returned. Side-channel only."""
+        obs = (extra or {}).get("observations") or []
+        periods = sorted({o.get("period") for o in obs if o.get("period")})
+        tr.add("layer1", "retrieval", "Data retrieved",
+               status="ok" if obs else "warn",
+               detail={"dataset": dataset or DS, "indicator": indicator or ind,
+                       "filters": {"geography": geo,
+                                   "category": category or parsed.category_code,
+                                   "sector": sec_f,
+                                   "period_start": parsed.period_start,
+                                   "period_end": parsed.period_end},
+                       "observations": len(obs), "periods": periods[:24]},
+               refs={"dataset": dataset or DS,
+                     "observations": [o.get("observation_id") for o in obs[:40]
+                                      if o.get("observation_id")]})
+
     # absolute-price question with no matching loaded item/dataset:
     # never substitute an unrelated series (e.g. headline CPI for a phone price)
     if getattr(parsed, "wants_absolute_price", False) and not category_matched and not price_like_unit:
@@ -349,6 +424,7 @@ def _deterministic_core(session: Session, question: str, context: dict | None = 
                        if not parsed.period_start or parsed.period_start <= r["period_code"] <= (parsed.period_end or "9999-99")]
         prov = [p for p in periods if period_release_status(p, session) == "provisional"]
         fin = [p for p in periods if period_release_status(p, session) == "final"]
+        record_retrieval({"observations": [{"period": p} for p in periods]})
         text = (f"Release status for {geo} CPI in the loaded data: provisional months = "
                 f"{prov or 'none'}; final months = {fin[:3]}{'...' if len(fin) > 3 else ''} "
                 f"({len(fin)} total). October 2026 was provisional at the assignment date "
@@ -365,6 +441,11 @@ def _deterministic_core(session: Session, question: str, context: dict | None = 
                                     "claim_validation": vals}}
     if plan.intent == "AVAILABILITY":
         cpi = next((c for c in cat if c["dataset_code"] == DS), {})
+        tr.add("layer1", "catalogue", "Dataset catalogue inspected",
+               detail={"dataset": DS, "datasets_in_catalogue": len(cat),
+                       "coverage": cpi.get("coverage", {}),
+                       "geographies": len(cpi.get("geographies", []) or [])},
+               refs={"dataset": DS})
         text = (f"Loaded CPI coverage: {cpi.get('coverage', {}).get('period_start')} to "
                 f"{cpi.get('coverage', {}).get('period_end')}; geographies: "
                 f"{', '.join(cpi.get('geographies', []))}; datasets in catalogue: "
@@ -442,6 +523,13 @@ def _deterministic_core(session: Session, question: str, context: dict | None = 
             if alt is not None and alt.value_numeric is not None:
                 computed = [alt.value_numeric]
                 rel_a = period_release_status(parsed.period_code or "", session)
+                alt_extra = {"observations": [{"observation_id": alt.observation_id,
+                                               "period": parsed.period_code,
+                                               "value": alt.value_numeric,
+                                               "release_status": rel_a,
+                                               "indicator": "CPI_INDEX"}],
+                             "calculations": ["YoY absent in source; index reported instead"]}
+                record_retrieval(alt_extra, indicator="CPI_INDEX")
                 return {**base, "status": "ANSWERED",
                         "answer": (f"CPI inflation (YoY) is not published for {parsed.period_code} "
                                    f"({cat_name}, {geo}, {parsed.sector}) in the source — the value is "
@@ -449,12 +537,7 @@ def _deterministic_core(session: Session, question: str, context: dict | None = 
                                    f"{alt.value_numeric:.2f} (base 2024=100), release status: {rel_a}. "
                                    "Source: " + src_name + "."),
                         "evidence_bundle": {**base["evidence_bundle"],
-                                            "observations": [{"observation_id": alt.observation_id,
-                                                              "period": parsed.period_code,
-                                                              "value": alt.value_numeric,
-                                                              "release_status": rel_a,
-                                                              "indicator": "CPI_INDEX"}],
-                                            "calculations": ["YoY absent in source; index reported instead"],
+                                            **alt_extra,
                                             "claim_validation": validate_claims(
                                                 f"CPI index {alt.value_numeric:.2f}", [], computed)}}
         if obs is None:
@@ -671,6 +754,14 @@ def _deterministic_core(session: Session, question: str, context: dict | None = 
                     "evidence_bundle": {**base["evidence_bundle"], "reason": "empty_series"}}
         t = stats.trend_summary(rows)
         gev = _graph_evidence_for(session, parsed)
+        tr.add("layer2", "graph_evidence", "Graph evidence retrieved",
+               status="ok" if gev else "info",
+               detail={"edges": len(gev),
+                       "relations": sorted({e["relation_type"] for e in gev})[:20]},
+               refs={"edges": [f"{e['source']}->{e['target']}:{e['relation_type']}"
+                               for e in gev[:20]],
+                     "nodes": sorted({e["source"] for e in gev}
+                                     | {e["target"] for e in gev})[:40]})
         # candidate factor movement: planner-discovered complementary dataset
         # (any loaded non-primary monthly dataset — rainfall fixture today,
         # IMD/RBI/AGMARKNET once verified+loaded) over the same window.
@@ -775,6 +866,8 @@ def _deterministic_core(session: Session, question: str, context: dict | None = 
         last = rows[-1]; computed = [last["value"]]
         answer = f"Latest loaded {label} for {cat_name}, {geo}: {last['value']:.2f} in {last['period_code']}."
         bundle_extra = {"observations": _obs_bundle(rows, session)}
+
+    record_retrieval(bundle_extra)
 
     if period_note and period_note not in answer:
         answer += " " + period_note
@@ -1033,7 +1126,8 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
             from thoth.layer3.agent import make_orchestrator
             from thoth.layer3.agent_client import OpenRouterClient
             client = (context or {}).get("_agent_client") or OpenRouterClient()
-            return make_orchestrator(client, context).ask(session, question, context)
+            return merge_agent_trace(
+                make_orchestrator(client, context).ask(session, question, context))
         except Exception:
             return _deterministic_ask(session, question, context)
     return _deterministic_ask(session, question, context)

@@ -11,10 +11,19 @@ const EXAMPLES=["What was the CPI index and inflation for All India, Combined se
 "What was CPI for Karnataka in October 2026?"];
 const chips=document.getElementById('chips');
 EXAMPLES.forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>{document.getElementById('q').value=e;doAsk(false,false);};chips.appendChild(b);});
-let lastQuestion="";
+let lastQuestion="", asking=false;
+function setAsking(on){
+  asking=on;
+  const status=document.getElementById('askStatus'), card=document.querySelector('.ask-card');
+  if(status)status.classList.toggle('hidden',!on);
+  if(card)card.setAttribute('aria-busy',on?'true':'false');
+  ['askBtn','yoyBtn','extBtn'].forEach(id=>{const b=document.getElementById(id); if(b)b.disabled=on;});
+  document.querySelectorAll('#chips button').forEach(b=>{b.disabled=on;});
+}
 async function doAsk(yoy, acquire){
-  const q=document.getElementById('q').value.trim(); if(!q)return; lastQuestion=q;
+  const q=document.getElementById('q').value.trim(); if(!q||asking)return; lastQuestion=q;
   const body={question:q}; body.context={}; if(yoy)body.context.measurement='YOY_INFLATION'; if(acquire)body.context.acquire_external=true;
+  setAsking(true);
   try{
     const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const j=await r.json(); renderAnswer(j);
@@ -22,6 +31,8 @@ async function doAsk(yoy, acquire){
     document.getElementById('result').classList.remove('hidden');
     const badge=document.getElementById('statusBadge'); badge.className='badge ABSTAIN'; badge.textContent='ERROR';
     document.getElementById('answerText').textContent='Request failed: '+e.message+' — is the API reachable at '+location.origin+'?';
+  }finally{
+    setAsking(false);
   }
 }
 document.getElementById('askBtn').onclick=()=>doAsk(false,false);
@@ -36,10 +47,172 @@ function answerHtml(s){
     .replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>')
     .replace(/(^|\n)[ \t]*[*\-][ \t]+/g,'$1• ');
 }
+/* ---------- per-question layer trace ---------- */
+const TRACE_ORDER=['layer3','layer2','layer1','validation'];
+const TRACE_META={
+  layer3:{num:'01',name:'Layer 3',sub:'Understand & plan'},
+  layer2:{num:'02',name:'Layer 2',sub:'Semantics & graph'},
+  layer1:{num:'03',name:'Layer 1',sub:'Data & observations'},
+  validation:{num:'04',name:'Validation',sub:'Claims & status'}
+};
+const TRACE_FIELD_LABEL={dataset:'Dataset',indicator:'Indicator',indicator_label:'Indicator',
+  category:'Category',category_name:'Category',sector:'Sector',unit:'Unit',geography:'Geography',
+  period_start:'From',period_end:'To',periods:'Periods',observations:'Observations',
+  filters:'Filters',operations:'Operations',intent:'Intent',measurement:'Measure',
+  primary_dataset:'Primary dataset',missing_datasets:'Missing data',
+  semantic_traversal_required:'Graph traversal',clarification_needed:'Clarification',
+  valid:'Valid',issues:'Issues',status:'Status',ms:'Duration (ms)',error:'Error',
+  loaded_nodes:'Loaded nodes',selected:'Selected',selected_name:'Selected name',
+  parent:'Parent',level:'Level',edges:'Edges',relations:'Relations',
+  numbers_checked:'Numbers checked',ambiguities:'Ambiguities'};
+const TRACE_STATUS_RANK={error:3,warn:2,info:1,ok:0};
+function traceWorstStatus(events){
+  let worst='ok';
+  (events||[]).forEach(e=>{
+    const s=(e&&e.status)||'info';
+    if((TRACE_STATUS_RANK[s]??1)>(TRACE_STATUS_RANK[worst]??0))worst=s;
+  });
+  return events&&events.length?worst:'info';
+}
+function traceScalar(value){
+  if(value===null||value===undefined||value==='')return '';
+  if(typeof value==='boolean')return value?'yes':'no';
+  if(Array.isArray(value))return value.slice(0,6).map(traceScalar).filter(Boolean).join(', ')+(value.length>6?' +'+(value.length-6)+' more':'');
+  if(typeof value==='object')return JSON.stringify(value);
+  return String(value);
+}
+function traceSummary(event){
+  const d=(event&&event.detail)||{};
+  if(event.step==='question')return '';
+  if(event.layer==='layer1'){
+    const bits=[d.dataset,d.observations!=null?d.observations+' obs':'',d.periods?traceScalar(d.periods):''];
+    return bits.filter(Boolean).join(' · ');
+  }
+  if(event.step==='understood')return [d.intent,d.measurement||d.indicator,d.geography].filter(Boolean).join(' · ');
+  if(event.step==='plan')return [d.primary_dataset,d.operations&&d.operations.length+' operations'].filter(Boolean).join(' · ');
+  if(event.step==='semantic_variable')return [d.indicator_label||d.indicator,d.category_name||d.category].filter(Boolean).join(' · ');
+  if(event.step==='ontology_node')return d.loaded_nodes!=null?d.loaded_nodes+' ontology nodes':'';
+  if(event.step==='graph_evidence')return [d.edges+' edges',d.relations?traceScalar(d.relations):''].filter(Boolean).join(' · ');
+  if(event.step==='claim_validation')return d.valid?'passed':'issues found';
+  if(event.step==='terminal')return d.status||'';
+  if(String(event.step||'').startsWith('agent:')){
+    if(d.error)return String(d.error).slice(0,80);
+    return d.ok===false?'failed':'ok'+(d.ms!=null?' · '+d.ms+' ms':'');
+  }
+  return Object.keys(d).slice(0,3).map(k=>traceScalar(d[k])).filter(Boolean).join(' · ');
+}
+function traceRows(event){
+  const d=(event&&event.detail)||{};
+  const rows=[];
+  Object.keys(d).forEach(key=>{
+    if(rows.length>=10)return;
+    const value=d[key];
+    if(value===null||value===undefined||value==='')return;
+    if(key==='filters'&&value&&typeof value==='object'){
+      Object.keys(value).forEach(f=>{
+        if(rows.length<10&&value[f]!==null&&value[f]!==undefined&&value[f]!=='')
+          rows.push(['Filter · '+f,traceScalar(value[f])]);
+      });
+      return;
+    }
+    if(key==='question')return;
+    rows.push([TRACE_FIELD_LABEL[key]||key,traceScalar(value)]);
+  });
+  return rows;
+}
+function traceNodeLabel(id){
+  const parts=String(id||'').split(':');
+  const code=parts[parts.length-1];
+  const kind=parts.length>1?parts[parts.length-2]:'node';
+  return kind+' · '+code;
+}
+function traceEventHtml(event){
+  const status=(event&&event.status)||'info';
+  const rows=traceRows(event);
+  const refs=(event&&event.refs)||{};
+  const ids=[];
+  (Array.isArray(refs.nodes)?refs.nodes:[]).forEach(id=>{if(id&&!ids.includes(id))ids.push(id);});
+  if(refs.dataset){const ds='cpt:dataset:'+refs.dataset; if(!ids.includes(ds))ids.unshift(ds);}
+  const actions=ids.slice(0,5).map(id=>
+    '<button type="button" class="trace-node-btn" data-ontology-node="'+esc(id)+'" aria-label="View '+esc(traceNodeLabel(id))+' in the ontology graph">View '+esc(traceNodeLabel(id))+'</button>').join('');
+  const detail=rows.length?'<dl class="trace-kv">'+rows.map(([k,v])=>
+    '<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>':'';
+  return '<li class="trace-event" data-status="'+esc(status)+'">'+
+    '<span class="trace-event-dot" data-status="'+esc(status)+'" aria-hidden="true"></span>'+
+    '<div class="trace-event-body">'+
+      '<p class="trace-event-head"><strong>'+esc(event.title||event.step||'Step')+'</strong>'+
+        '<span class="trace-event-status" data-status="'+esc(status)+'">'+esc(status)+'</span></p>'+
+      '<p class="trace-event-summary">'+esc(traceSummary(event)||'—')+'</p>'+
+      detail+
+      (actions?'<div class="trace-actions">'+actions+'</div>':'')+
+    '</div></li>';
+}
+function renderTrace(trace){
+  const card=document.getElementById('traceCard'), host=document.getElementById('traceSteps');
+  if(!card||!host)return;
+  try{
+    if(!Array.isArray(trace)||!trace.length){card.classList.add('hidden');host.innerHTML='';return;}
+    const grouped={}; TRACE_ORDER.forEach(k=>grouped[k]=[]);
+    trace.forEach(event=>{if(event&&grouped[event.layer])grouped[event.layer].push(event);});
+    host.innerHTML=TRACE_ORDER.map(layer=>{
+      const events=grouped[layer], meta=TRACE_META[layer], status=traceWorstStatus(events);
+      const hints=[...new Set(events.map(traceSummary).filter(Boolean))].slice(0,2).join(' · ');
+      const count=events.length?events.length+' step'+(events.length===1?'':'s'):'no steps';
+      return '<li class="trace-step" data-status="'+status+'">'+
+        '<details class="trace-layer">'+
+          '<summary>'+
+            '<span class="trace-num">'+meta.num+'</span>'+
+            '<span class="trace-step-copy"><strong>'+meta.name+'</strong><small>'+meta.sub+'</small></span>'+
+            '<span class="trace-step-hint"><span class="trace-hint-text" title="'+esc(hints||'Nothing recorded')+'">'+(hints?esc(hints):'Nothing recorded')+'</span>'+
+              '<span class="trace-count">'+esc(count)+'</span></span>'+
+            '<span class="trace-dot" data-status="'+status+'" aria-hidden="true"></span>'+
+            '<span class="visually-hidden">Layer status: '+esc(status)+'</span>'+
+            '<span class="trace-chevron" aria-hidden="true"></span>'+
+          '</summary>'+
+          '<div class="trace-events">'+(events.length?events.map(traceEventHtml).join(''):'<p class="trace-empty">No steps recorded for this layer.</p>')+'</div>'+
+        '</details></li>';
+    }).join('');
+    card.classList.remove('hidden');
+  }catch(e){
+    card.classList.add('hidden'); host.innerHTML='';
+  }
+}
+async function focusOntologyNode(nodeId){
+  const tabBtn=document.querySelector('nav button[data-tab="ontology"]');
+  if(tabBtn)tabBtn.click();
+  for(let i=0;i<60&&!document.getElementById('gs-ontology');i++){
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  const input=document.getElementById('gs-ontology');
+  if(!input)return;
+  const applySearch=()=>{
+    input.value=nodeId;
+    input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  };
+  applySearch();
+  await new Promise(resolve=>setTimeout(resolve,80));
+  const sim=sims.ontology;
+  if(sim&&sim.S&&sim.S.spot!==nodeId){
+    const limit=document.getElementById('gl-ontology');
+    if(limit&&limit.value!=='0'){
+      limit.value='0';
+      limit.dispatchEvent(new Event('change'));
+      applySearch();
+    }
+  }
+  input.focus({preventScroll:true});
+  const host=document.querySelector('.graphHost[data-graph="ontology"]');
+  if(host)host.scrollIntoView({behavior:'smooth',block:'start'});
+}
+document.getElementById('traceSteps')?.addEventListener('click',event=>{
+  const btn=event.target.closest('[data-ontology-node]');
+  if(btn)focusOntologyNode(btn.dataset.ontologyNode);
+});
 function renderAnswer(j){
   document.getElementById('result').classList.remove('hidden');
   const badge=document.getElementById('statusBadge'); badge.className='badge '+(j.status||''); badge.textContent=j.status||'';
   document.getElementById('answerText').innerHTML=answerHtml(j.answer||'(no answer text)');
+  renderTrace(j.layer_trace);
   const ev=j.evidence_bundle||{}, plan=j.plan||{}, parsed=j.parsed_query||{};
   document.getElementById('queryUsed').textContent=ev.query_summary||'—';
   document.getElementById('querySql').textContent=ev.query_sql_like||'—';
@@ -129,7 +302,11 @@ async function loadGraph(kind){
   const j=await (await fetch('/'+kind+'-graph')).json(); loaded[kind]=j;
   renderGraph(kind,j);
 }
-function stopSim(kind){const s=sims[kind]; if(s&&s.raf)cancelAnimationFrame(s.raf); if(s)s.raf=0;}
+function stopSim(kind){
+  const s=sims[kind]; if(!s)return;
+  if(s.raf)cancelAnimationFrame(s.raf); s.raf=0;
+  if(s.cleanup){s.cleanup(); s.cleanup=null;}
+}
 
 function renderGraph(kind,j){
   stopSim(kind);
@@ -141,20 +318,21 @@ function renderGraph(kind,j){
   const kinds=[...new Set(allNodes.map(n=>n.kind))].sort((a,b)=>KIND_ORDER.indexOf(a)-KIND_ORDER.indexOf(b));
   const legend=kinds.map(k=>'<span><span class="dot" style="background:'+(KIND_COLOR[k]||'#7c8478')+'"></span>'+esc(k)+'</span>').join('');
   const edgeLegend=kind==='ontology'?'':Object.entries(STATUS_COLOR).map(([s,c])=>'<span><span class="dot" style="background:'+c+'"></span>'+s+'</span>').join('');
-  host.innerHTML='<div class="card"><h3>'+esc(kind)+' graph <small>version '+esc(j.version)+' · '+j.stats.nodes+' nodes · '+j.stats.edges+' edges'+(j.validation&&j.validation.valid===false?' · validation issues: '+esc((j.validation.unresolved_references||[]).length)+' unresolved':'')+'</small></h3>'+
+  host.innerHTML='<div class="card graph-card"><h3>'+esc(kind)+' graph <small>version '+esc(j.version)+' · '+j.stats.nodes+' nodes · '+j.stats.edges+' edges'+(j.validation&&j.validation.valid===false?' · validation issues: '+esc((j.validation.unresolved_references||[]).length)+' unresolved':'')+'</small></h3>'+
     '<div class="toolbar">'+
     '<input id="gs-'+kind+'" placeholder="Search node… (Enter to focus)" size="30">'+
     '<select id="gf-'+kind+'"><option value="">All edge types</option>'+[...new Set(allEdges.map(e=>e.relation_type))].map(x=>'<option>'+esc(x)+'</option>').join('')+'</select>'+
     '<select id="gl-'+kind+'"><option value="0">All nodes</option><option value="800">Top 800 by degree</option><option value="300">Top 300 by degree</option><option value="120">Top 120 by degree</option></select>'+
-    '<label class="muted">Link <input type="range" id="gll-'+kind+'" min="40" max="260" value="130"></label>'+
-    '<label class="muted">Repel <input type="range" id="gr-'+kind+'" min="2000" max="60000" value="16000" step="1000"></label>'+
+    '<label class="muted">Link <input type="range" id="gll-'+kind+'" min="40" max="300" value="140"></label>'+
+    '<label class="muted">Repel <input type="range" id="gr-'+kind+'" min="20000" max="600000" value="180000" step="10000"></label>'+
     '<label class="muted"><input type="checkbox" id="glab-'+kind+'" checked> Labels</label>'+
     '<button id="gpause-'+kind+'" class="btn secondary" style="padding:.3rem .7rem">Pause</button>'+
     '<button id="greset-'+kind+'" class="btn secondary" style="padding:.3rem .7rem">Reset layout</button>'+
+    '<button id="gfs-'+kind+'" class="btn secondary graph-fullscreen-btn" type="button" aria-pressed="false" title="View graph in full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>Full screen</span></button>'+
     '<span class="muted">Drag nodes · drag background to pan · scroll to zoom · double-click resets view</span></div>'+
     '<div class="legend">'+legend+edgeLegend+'</div>'+
-    '<div id="graphWrap" style="position:relative"><canvas id="gc-'+kind+'" style="width:100%;height:580px;display:block;cursor:grab;background:transparent"></canvas></div>'+
-    '<div id="gdetail-'+kind+'" class="muted" style="margin-top:.5rem">No node selected.</div></div>';
+    '<div class="graph-wrap" id="graphWrap-'+kind+'"><canvas id="gc-'+kind+'"></canvas></div>'+
+    '<div id="gdetail-'+kind+'" class="muted graph-detail" role="region" aria-label="Selected node details" tabindex="0">No node selected.</div></div>';
 
   const label=id=>{const n=byId[id];return n?(n.label||id):id;};
   /* visible subset (top-N by degree) */
@@ -163,7 +341,8 @@ function renderGraph(kind,j){
     return new Set([...allNodes].sort((a,b)=>(degree[b.node_id]||0)-(degree[a.node_id]||0)).slice(0,limit).map(n=>n.node_id));
   }
   let vis=visibleSet(0);
-  let nodes=allNodes.filter(n=>vis.has(n.node_id)).map(n=>({...n,x:0,y:0,vx:0,vy:0,pinned:false}));
+  const liveNodes=list=>list.map((n,i)=>({...n,x:0,y:0,vx:0,vy:0,pinned:false,_i:i}));
+  let nodes=liveNodes(allNodes.filter(n=>vis.has(n.node_id)));
   let nodeById={}; nodes.forEach(n=>nodeById[n.node_id]=n);
   let edges=allEdges.filter(e=>vis.has(e.source)&&vis.has(e.target));
   function initPositions(){
@@ -175,46 +354,63 @@ function renderGraph(kind,j){
   }
   initPositions();
 
-  const canvas=document.getElementById('gc-'+kind), wrap=document.getElementById('graphWrap');
+  const card=host.querySelector('.graph-card');
+  const canvas=document.getElementById('gc-'+kind), wrap=card.querySelector('.graph-wrap');
   const ctx=canvas.getContext('2d');
-  const S={scale:0.6,tx:0,ty:0,running:true,spot:null,filter:'',labels:true,link:130,repel:16000,drag:null,pan:null};
+  const DEFAULT_LINK=140, DEFAULT_REPEL=180000;
+  const S={scale:0.6,tx:0,ty:0,running:true,spot:null,filter:'',labels:true,link:DEFAULT_LINK,repel:DEFAULT_REPEL,drag:null,pan:null,settled:false,still:0,userView:false,alpha:1};
   sims[kind]={raf:0,S};
   function fitView(){
     if(!nodes.length)return;
     let minx=1e18,miny=1e18,maxx=-1e18,maxy=-1e18;
     for(const n of nodes){minx=Math.min(minx,n.x);miny=Math.min(miny,n.y);maxx=Math.max(maxx,n.x);maxy=Math.max(maxy,n.y);}
-    const w=wrap.clientWidth||1100,h=580,pad=50;
+    const w=wrap.clientWidth||1100,h=wrap.clientHeight||580,pad=50;
     const bw=Math.max(60,maxx-minx),bh=Math.max(60,maxy-miny);
     S.scale=Math.min(2.5,Math.min((w-pad*2)/bw,(h-pad*2)/bh));
     S.tx=w/2-(minx+maxx)/2*S.scale; S.ty=h/2-(miny+maxy)/2*S.scale;
   }
+  let previousSize=null;
   function resize(){
-    const dpr=window.devicePixelRatio||1, w=wrap.clientWidth||1100, h=580;
-    canvas.width=w*dpr; canvas.height=h*dpr; canvas.style.height=h+'px';
+    const dpr=window.devicePixelRatio||1, w=wrap.clientWidth||1100, h=wrap.clientHeight||580;
+    if(previousSize&&S.userView){
+      S.tx+=(w-previousSize.width)/2;
+      S.ty+=(h-previousSize.height)/2;
+    }
+    previousSize={width:w,height:h};
+    canvas.width=Math.max(1,Math.round(w*dpr)); canvas.height=Math.max(1,Math.round(h*dpr));
     ctx.setTransform(dpr,0,0,dpr,0,0);
   }
   resize(); fitView();
   const radius=n=>3.5+Math.sqrt(degree[n.node_id]||0)*1.6;
   function edgeColor(e){return e.evidence_status?(STATUS_COLOR[e.evidence_status]||'#9aa394'):'#9aa394';}
+  function wake(level){
+    S.settled=false; S.still=0;
+    S.alpha=Math.max(S.alpha||0, level==null?1:level);
+  }
   function step(){
-    const link=S.link, cell=Math.max(link*0.9,60);
+    const link=S.link, cell=Math.max(link*1.4,100), cutoff=cell;
     const grid=new Map();
     for(const n of nodes){const k=Math.floor(n.x/cell)+':'+Math.floor(n.y/cell); if(!grid.has(k))grid.set(k,[]); grid.get(k).push(n);}
     const fx=new Map(), fy=new Map();
     nodes.forEach(n=>{fx.set(n,0);fy.set(n,0);});
+    /* Repulsion acts once per unordered pair and tapers smoothly to zero at
+       the grid cutoff, so cells never snap forces across bucket boundaries. */
     for(const n of nodes){
       const cx=Math.floor(n.x/cell), cy=Math.floor(n.y/cell);
       for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
         const bucket=grid.get((cx+dx)+':'+(cy+dy)); if(!bucket)continue;
-        for(const m of bucket){ if(m===n)continue;
+        for(const m of bucket){ if(m._i<=n._i)continue;
           let ddx=n.x-m.x, ddy=n.y-m.y; let d2=ddx*ddx+ddy*ddy;
-          if(d2<1){ddx=Math.random()-0.5;ddy=Math.random()-0.5;d2=1;}
-          const f=S.repel/d2, d=Math.sqrt(d2);
-          fx.set(n,fx.get(n)+ddx/d*f); fy.set(n,fy.get(n)+ddy/d*f);
+          if(d2<1){const a=((n._i||0)-(m._i||0))||1; ddx=a*0.5+0.25; ddy=0.75; d2=ddx*ddx+ddy*ddy;}
+          const d=Math.sqrt(d2); if(d>=cutoff)continue;
+          const f=Math.min(60,S.repel/Math.max(d2,225)*(1-d/cutoff));
+          const ux=ddx/d*f, uy=ddy/d*f;
+          fx.set(n,fx.get(n)+ux); fy.set(n,fy.get(n)+uy);
+          fx.set(m,fx.get(m)-ux); fy.set(m,fy.get(m)-uy);
         }
       }
-      fx.set(n,fx.get(n)-n.x*0.004); fy.set(n,fy.get(n)-n.y*0.004); /* gravity to centre */
     }
+    for(const n of nodes){fx.set(n,fx.get(n)-n.x*0.006); fy.set(n,fy.get(n)-n.y*0.006);/* gravity to centre */}
     for(const e of edges){
       const a=nodeById[e.source], b=nodeById[e.target]; if(!a||!b)continue;
       const dx=b.x-a.x, dy=b.y-a.y, d=Math.max(0.01,Math.hypot(dx,dy));
@@ -222,15 +418,28 @@ function renderGraph(kind,j){
       fx.set(a,fx.get(a)+dx*f); fy.set(a,fy.get(a)+dy*f);
       fx.set(b,fx.get(b)-dx*f); fy.set(b,fy.get(b)-dy*f);
     }
+    let maxSp=0;
     for(const n of nodes){
       if(n.pinned)continue;
-      n.vx=(n.vx+fx.get(n)*0.35)*0.82; n.vy=(n.vy+fy.get(n)*0.35)*0.82;
-      const sp=Math.hypot(n.vx,n.vy); if(sp>14){n.vx*=14/sp;n.vy*=14/sp;}
+      n.vx=(n.vx+fx.get(n)*0.32*S.alpha)*0.68; n.vy=(n.vy+fy.get(n)*0.32*S.alpha)*0.68;
+      let sp=Math.hypot(n.vx,n.vy);
+      if(sp>10){n.vx*=10/sp;n.vy*=10/sp;sp=10;}
+      if(sp<0.02){n.vx=0;n.vy=0;sp=0;}
       n.x=Math.max(-6000,Math.min(6000,n.x+n.vx)); n.y=Math.max(-6000,Math.min(6000,n.y+n.vy));
+      if(sp>maxSp)maxSp=sp;
+    }
+    /* Cool the layout like a standard force simulation: forces fade out over
+       ~115 ticks and the graph freezes instead of jittering forever. */
+    if(S.drag){S.still=0; S.alpha=Math.max(S.alpha,0.35);}
+    else{
+      S.alpha*=0.97;
+      if(S.alpha<0.03){S.alpha=0; S.settled=true; if(!S.userView)fitView();}
+      else if(maxSp<0.2){S.still++; if(S.still>30){S.alpha=0; S.settled=true; if(!S.userView)fitView();}}
+      else S.still=0;
     }
   }
   function draw(){
-    const w=wrap.clientWidth||1100, h=580;
+    const w=wrap.clientWidth||1100, h=wrap.clientHeight||580;
     ctx.clearRect(0,0,w,h);
     ctx.save(); ctx.translate(S.tx,S.ty); ctx.scale(S.scale,S.scale);
     const spotEdges=S.spot?new Set(edges.filter(e=>e.source===S.spot||e.target===S.spot)):null;
@@ -261,7 +470,7 @@ function renderGraph(kind,j){
     }
     ctx.restore();
   }
-  function loop(){ if(S.running){step();} draw(); sims[kind].raf=requestAnimationFrame(loop); }
+  function loop(){ if(S.running&&!S.settled){step();} draw(); sims[kind].raf=requestAnimationFrame(loop); }
   sims[kind].raf=requestAnimationFrame(loop);
   clearInterval(sims[kind].iv);
   /* interactions */
@@ -274,27 +483,29 @@ function renderGraph(kind,j){
   canvas.addEventListener('mousedown',ev=>{
     const r=canvas.getBoundingClientRect(), mx=ev.clientX-r.left, my=ev.clientY-r.top;
     const n=hit(mx,my);
-    if(n){S.drag={n}; n.pinned=true; canvas.style.cursor='grabbing';}
+    S.userView=true;
+    if(n){wake(0.45); S.drag={n}; n.pinned=true; canvas.style.cursor='grabbing';}
     else{S.pan={mx,my,tx:S.tx,ty:S.ty}; canvas.style.cursor='grabbing';}
   });
   canvas.addEventListener('mousemove',ev=>{
     const r=canvas.getBoundingClientRect(), mx=ev.clientX-r.left, my=ev.clientY-r.top;
-    if(S.drag){const w=toWorld(mx,my); S.drag.n.x=w.x; S.drag.n.y=w.y; S.drag.n.vx=0; S.drag.n.vy=0;}
+    if(S.drag){const w=toWorld(mx,my); S.drag.n.x=w.x; S.drag.n.y=w.y; S.drag.n.vx=0; S.drag.n.vy=0; wake(0.35);}
     else if(S.pan){S.tx=S.pan.tx+(mx-S.pan.mx); S.ty=S.pan.ty+(my-S.pan.my);}
     else{canvas.style.cursor=hit(mx,my)?'pointer':'grab';}
   });
-  window.addEventListener('mouseup',()=>{
-    if(S.drag){S.drag.n.pinned=false; S.drag=null;}
+  const onMouseUp=()=>{
+    if(S.drag){S.drag.n.pinned=false; S.drag=null; wake(0.25);}
     S.pan=null; canvas.style.cursor='grab';
-  });
+  };
+  window.addEventListener('mouseup',onMouseUp);
   canvas.addEventListener('wheel',ev=>{
-    ev.preventDefault();
+    ev.preventDefault(); S.userView=true;
     const r=canvas.getBoundingClientRect(), mx=ev.clientX-r.left, my=ev.clientY-r.top;
     const before=toWorld(mx,my);
     S.scale=Math.min(4,Math.max(0.12,S.scale*(ev.deltaY<0?1.12:0.89)));
     const after=toWorld(mx,my); S.tx+=(after.x-before.x)*S.scale; S.ty+=(after.y-before.y)*S.scale;
   },{passive:false});
-  canvas.addEventListener('dblclick',()=>fitView());
+  canvas.addEventListener('dblclick',()=>{S.userView=false; fitView();});
   canvas.addEventListener('click',ev=>{
     if(S.dragMoved)return;
     const r=canvas.getBoundingClientRect();
@@ -307,13 +518,14 @@ function renderGraph(kind,j){
     S.spot=id;
     S.spotNbrs=new Set(id?edges.filter(e=>e.source===id||e.target===id).flatMap(e=>[e.source,e.target]):[]);
     const det=document.getElementById('gdetail-'+kind);
-    if(!id){det.innerHTML='No node selected.';return;}
+    if(!id){det.innerHTML='No node selected.';scheduleFullscreenLayout();return;}
     const n=nodeById[id]||byId[id];
     const inc=allEdges.filter(e=>e.source===id||e.target===id);
     det.innerHTML='<b>'+esc(n.label||id)+'</b> <span class="muted">('+esc(id)+', kind='+esc(n.kind)+', degree '+(degree[id]||0)+')</span>'+
       '<pre>'+esc(JSON.stringify(n.properties||{},null,1))+'</pre><b>Edges ('+inc.length+')</b>'+
       '<table><tr><th>Source</th><th>Relation</th><th>Target</th><th>Status</th><th>Lag / scope</th></tr>'+
       inc.map(e=>'<tr><td>'+esc(label(e.source))+'</td><td>'+esc(e.relation_type)+'</td><td>'+esc(label(e.target))+'</td><td>'+esc(e.evidence_status||'structural')+'</td><td>'+esc((((e.properties||{}).lag||{}).value??'')+(((e.properties||{}).temporal_scope)?' · '+e.properties.temporal_scope:''))+'</td></tr>').join('')+'</table>';
+    scheduleFullscreenLayout();
   }
   /* controls */
   document.getElementById('gs-'+kind).addEventListener('keydown',ev=>{
@@ -321,25 +533,100 @@ function renderGraph(kind,j){
     const q=ev.target.value.toLowerCase();
     const hitNode=nodes.find(n=>(n.label||'').toLowerCase().includes(q)||n.node_id.toLowerCase().includes(q));
     if(hitNode){selectNode(hitNode.node_id);
-      const w=wrap.clientWidth||1100; S.scale=Math.max(S.scale,0.9);
-      S.tx=w/2-hitNode.x*S.scale; S.ty=290-hitNode.y*S.scale;}
+      const w=wrap.clientWidth||1100, h=wrap.clientHeight||580; S.scale=Math.max(S.scale,0.9); S.userView=true;
+      S.tx=w/2-hitNode.x*S.scale; S.ty=h/2-hitNode.y*S.scale;}
   });
   document.getElementById('gf-'+kind).onchange=ev=>{S.filter=ev.target.value;};
   document.getElementById('gl-'+kind).onchange=ev=>{
     const lim=parseInt(ev.target.value||'0',10);
     vis=visibleSet(lim); S.spot=null;
-    nodes=allNodes.filter(n=>vis.has(n.node_id)).map(n=>({...n,x:0,y:0,vx:0,vy:0,pinned:false}));
+    nodes=liveNodes(allNodes.filter(n=>vis.has(n.node_id)));
     nodeById={}; nodes.forEach(n=>nodeById[n.node_id]=n);
     edges=allEdges.filter(e=>vis.has(e.source)&&vis.has(e.target));
-    initPositions(); fitView();
+    initPositions(); S.userView=false; fitView(); wake();
     document.getElementById('gdetail-'+kind).innerHTML='Showing '+nodes.length+' nodes · '+edges.length+' edges.';
   };
-  document.getElementById('gll-'+kind).oninput=ev=>{S.link=+ev.target.value;};
-  document.getElementById('gr-'+kind).oninput=ev=>{S.repel=+ev.target.value;};
+  document.getElementById('gll-'+kind).oninput=ev=>{S.link=+ev.target.value; wake();};
+  document.getElementById('gr-'+kind).oninput=ev=>{S.repel=+ev.target.value; wake();};
   document.getElementById('glab-'+kind).onchange=ev=>{S.labels=ev.target.checked;};
-  document.getElementById('gpause-'+kind).onclick=ev=>{S.running=!S.running; ev.target.textContent=S.running?'Pause':'Resume';};
-  document.getElementById('greset-'+kind).onclick=()=>{initPositions(); fitView();};
-  window.addEventListener('resize',resize);
+  document.getElementById('gpause-'+kind).onclick=ev=>{S.running=!S.running; if(S.running)wake(0.25); ev.target.textContent=S.running?'Pause':'Resume';};
+  document.getElementById('greset-'+kind).onclick=()=>{initPositions(); S.userView=false; fitView(); wake();};
+
+  /* full screen: expand this graph card and refit the canvas to the viewport */
+  const fsBtn=document.getElementById('gfs-'+kind), fsLabel=fsBtn.querySelector('span');
+  const isFs=()=>document.fullscreenElement===card||document.webkitFullscreenElement===card||card.classList.contains('pseudo-fullscreen');
+  let fsActive=false;
+  function syncFs(){
+    const on=isFs();
+    fsBtn.setAttribute('aria-pressed',on?'true':'false');
+    fsLabel.textContent=on?'Exit full screen':'Full screen';
+    fsBtn.title=on?'Exit full screen':'View graph in full screen';
+    if(on!==fsActive){
+      fsActive=on; if(on)S.userView=false;
+      if(!on)wrap.style.removeProperty('height');
+      requestAnimationFrame(()=>{if(on)sizeFullscreenWrap(); resize(); fitView();});
+    }
+  }
+  function sizeFullscreenWrap(){
+    if(!isFs()){wrap.style.removeProperty('height');return;}
+    const cardRect=card.getBoundingClientRect(), wrapRect=wrap.getBoundingClientRect();
+    const cardStyle=getComputedStyle(card), detail=card.querySelector('.graph-detail');
+    const detailStyle=detail?getComputedStyle(detail):null;
+    const bottomPadding=parseFloat(cardStyle.paddingBottom)||0;
+    const detailSpace=detail&&detailStyle.display!=='none'
+      ? detail.getBoundingClientRect().height+(parseFloat(detailStyle.marginTop)||0)+(parseFloat(detailStyle.marginBottom)||0)
+      : 0;
+    const height=Math.max(0,cardRect.bottom-bottomPadding-detailSpace-wrapRect.top);
+    wrap.style.height=Math.floor(height)+'px';
+  }
+  function scheduleFullscreenLayout(){
+    if(!isFs())return;
+    requestAnimationFrame(()=>{
+      if(!isFs())return;
+      sizeFullscreenWrap(); resize();
+      if(!S.userView)fitView();
+    });
+  }
+  async function toggleFs(){
+    try{
+      if(document.fullscreenElement===card||document.webkitFullscreenElement===card){
+        if(document.exitFullscreen)await document.exitFullscreen();
+        else if(document.webkitExitFullscreen)document.webkitExitFullscreen();
+      }else if(card.classList.contains('pseudo-fullscreen')){
+        card.classList.remove('pseudo-fullscreen'); syncFs();
+      }else if(card.requestFullscreen){
+        await card.requestFullscreen();
+      }else if(card.webkitRequestFullscreen){
+        card.webkitRequestFullscreen();
+      }else{
+        card.classList.add('pseudo-fullscreen'); syncFs();
+      }
+    }catch(e){
+      card.classList.toggle('pseudo-fullscreen'); syncFs();
+    }
+  }
+  fsBtn.addEventListener('click',toggleFs);
+  const onFsChange=()=>syncFs();
+  document.addEventListener('fullscreenchange',onFsChange);
+  document.addEventListener('webkitfullscreenchange',onFsChange);
+  const onFsKey=ev=>{if(ev.key==='Escape'&&card.classList.contains('pseudo-fullscreen')){card.classList.remove('pseudo-fullscreen'); syncFs();}};
+  document.addEventListener('keydown',onFsKey);
+  const onWinResize=()=>{
+    if(isFs())sizeFullscreenWrap();
+    resize();
+    if(isFs()&&!S.userView)fitView();
+  };
+  window.addEventListener('resize',onWinResize);
+  const ro=typeof ResizeObserver!=='undefined'?new ResizeObserver(()=>resize()):null;
+  if(ro)ro.observe(wrap);
+  sims[kind].cleanup=()=>{
+    window.removeEventListener('resize',onWinResize);
+    window.removeEventListener('mouseup',onMouseUp);
+    document.removeEventListener('fullscreenchange',onFsChange);
+    document.removeEventListener('webkitfullscreenchange',onFsChange);
+    document.removeEventListener('keydown',onFsKey);
+    if(ro)ro.disconnect();
+  };
 }
 
 /* header status pill: reflects GET /ready (public probe) */

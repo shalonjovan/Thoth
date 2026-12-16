@@ -6,7 +6,7 @@
 <title>Thoth — AI-First Statistical Intelligence</title>
 <meta name="description" content="Ask India's official statistics questions and get validated, traceable answers with evidence.">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-<link rel="stylesheet" href="/static/app.css?v=5">
+<link rel="stylesheet" href="/static/app.css?v=8">
 </head>
 <body>
 <div class="app">
@@ -98,6 +98,13 @@
               <button class="btn secondary" id="extBtn" title="If official data is missing, trigger Layer-1 web acquisition and cite only corroborated external estimates">Fetch external estimate</button>
               <span class="hint">Ctrl / ⌘ + Enter</span>
             </div>
+            <div id="askStatus" class="ask-status hidden" role="status" aria-live="polite" aria-atomic="true">
+              <span class="spinner" aria-hidden="true"></span>
+              <div class="ask-status-copy">
+                <strong>Processing your question…</strong>
+                <span>Retrieving observations, computing and validating claims.</span>
+              </div>
+            </div>
             <div class="chips-wrap">
               <span class="chips-label">Try a question</span>
               <div class="chips" id="chips" aria-label="Example questions"></div>
@@ -122,6 +129,17 @@
             </div>
             <div id="answerText" class="answer-text"></div>
           </div>
+
+          <section id="traceCard" class="trace-card hidden" aria-labelledby="traceTitle">
+            <div class="trace-head">
+              <div>
+                <p class="card-eyebrow">Question trace</p>
+                <h2 id="traceTitle">How this answer was built</h2>
+              </div>
+              <p class="trace-lede">Layer 3 understanding and plan → Layer 2 semantics → Layer 1 data → validation. Expand a step for detail.</p>
+            </div>
+            <ol id="traceSteps" class="trace-steps"></ol>
+          </section>
 
           <div class="section-head">
             <h2>Evidence ledger</h2>
@@ -211,5 +229,5 @@
     </footer>
   </div>
 </div>
-<script src="/static/app.js?v=6" defer></script>
+<script src="/static/app.js?v=11" defer></script>
 </body></html>

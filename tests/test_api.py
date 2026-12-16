@@ -119,6 +119,35 @@ def test_ask_returns_text_plus_separate_evidence(client):
     assert "mospi_cpi" in ev["query_summary"]
 
 
+def test_ask_returns_safe_ordered_layer_trace(client):
+    r = client.post("/ask", json={
+        "question": "What was the CPI inflation for All India, Combined sector, in October 2026?"})
+    body = r.json()
+    trace = body["layer_trace"]
+    layers = [event["layer"] for event in trace]
+    assert layers[0] == "layer3"
+    assert "layer2" in layers and "layer1" in layers and "validation" in layers
+    layer1 = [e for e in trace if e["layer"] == "layer1"]
+    assert any(e.get("detail", {}).get("dataset") == "mospi_cpi" for e in layer1)
+    assert all(e["step"] and e["title"] for e in trace)
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                assert not any(n in key.lower() for n in
+                               ("token", "password", "secret", "api_key", "authorization"))
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, str):
+            lowered = value.lower()
+            assert not any(n in lowered for n in
+                           ("api_key", "password", "secret", "authorization", "bearer"))
+
+    walk(trace)
+
+
 def test_config_validation():
     import pytest as _pt
     from thoth.config import Settings
