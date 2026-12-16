@@ -83,7 +83,7 @@ function traceScalar(value){
 }
 function traceSummary(event){
   const d=(event&&event.detail)||{};
-  if(event.step==='question')return '';
+  if(event.step==='question')return d.question||'';
   if(event.layer==='layer1'){
     const bits=[d.dataset,d.observations!=null?d.observations+' obs':'',d.periods?traceScalar(d.periods):''];
     return bits.filter(Boolean).join(' · ');
@@ -156,7 +156,7 @@ function renderTrace(trace){
     trace.forEach(event=>{if(event&&grouped[event.layer])grouped[event.layer].push(event);});
     host.innerHTML=TRACE_ORDER.map(layer=>{
       const events=grouped[layer], meta=TRACE_META[layer], status=traceWorstStatus(events);
-      const hints=[...new Set(events.map(traceSummary).filter(Boolean))].slice(0,2).join(' · ');
+      const hints=[...new Set(events.filter(e=>e.step!=='question').map(traceSummary).filter(Boolean))].slice(0,2).join(' · ');
       const count=events.length?events.length+' step'+(events.length===1?'':'s'):'no steps';
       return '<li class="trace-step" data-status="'+status+'">'+
         '<details class="trace-layer">'+
