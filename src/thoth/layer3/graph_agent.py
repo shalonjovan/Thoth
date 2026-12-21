@@ -12,8 +12,8 @@ Structure (StateGraph):
                                           v
                                         accept -> END
 
-- The LLM is exposed as a LangChain chat model (OpenRouterChatModel
-  wrapping the Muse Ember OpenRouter client) — messages, reasoning_details
+- The LLM is exposed as a LangChain chat model (SandbaseChatModel
+  wrapping the Sandbase DeepSeek client) — messages, reasoning_details
   memory and streaming-compatible interfaces follow LangChain conventions.
 - Deterministic tools (planner/retrieval/statistics/validators) are graph
   nodes; ALL numbers originate there. The model only understands,
@@ -65,8 +65,8 @@ def _to_lc(d: dict):
     return HumanMessage(content=d.get("content", ""))
 
 
-class OpenRouterChatModel(BaseChatModel):
-    """LangChain chat model backed by the OpenRouter Muse Ember client."""
+class SandbaseChatModel(BaseChatModel):
+    """LangChain chat model backed by the Sandbase DeepSeek client."""
     _client: Any = PrivateAttr()
 
     def __init__(self, client, **kwargs):
@@ -75,13 +75,17 @@ class OpenRouterChatModel(BaseChatModel):
 
     @property
     def _llm_type(self) -> str:
-        return "openrouter-muse-ember"
+        return "sandbase-deepseek"
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         msg = self._client.chat([_to_dict(m) for m in messages])
         ai = AIMessage(content=msg.get("content") or "",
                        additional_kwargs={"reasoning_details": msg.get("reasoning_details")})
         return ChatResult(generations=[ChatGeneration(message=ai)])
+
+
+# Backwards-compatible alias for callers importing the old class name.
+OpenRouterChatModel = SandbaseChatModel
 
 
 class _ModelAdapter:
@@ -127,9 +131,9 @@ class LangGraphAgentOrchestrator:
     agent.AgentOrchestrator (custom fallback engine)."""
 
     def __init__(self, client=None, session=None):
-        from thoth.layer3.agent_client import OpenRouterClient
-        self.client = client or OpenRouterClient()
-        self.model = OpenRouterChatModel(client=self.client)
+        from thoth.layer3.agent_client import SandbaseClient
+        self.client = client or SandbaseClient()
+        self.model = SandbaseChatModel(client=self.client)
         self.adapter = _ModelAdapter(self.model)
         self.session = session
 

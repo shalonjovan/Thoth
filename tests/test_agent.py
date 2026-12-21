@@ -1,4 +1,4 @@
-"""Agent layer tests with a fake Muse-Ember-compatible client.
+"""Agent layer tests with a fake OpenAI-compatible client.
 No network: FakeClient implements chat() by inspecting the system prompt."""
 import json
 

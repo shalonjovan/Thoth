@@ -125,7 +125,7 @@ def compare(base: dict, treat: dict) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="thoth-eval")
     ap.add_argument("--compare", action="store_true", help="run baseline (no graph) vs treatment (graph)")
-    ap.add_argument("--agent", action="store_true", help="route questions through the Muse Ember agent layer (needs OPENROUTER_API_KEY)")
+    ap.add_argument("--agent", action="store_true", help="route questions through the Sandbase agent layer (needs SANDBASE_API_KEY)")
     ap.add_argument("--out", default="evals/latest_results.json")
     ap.add_argument("--golden", default="evals/golden_questions.json")
     args = ap.parse_args(argv)

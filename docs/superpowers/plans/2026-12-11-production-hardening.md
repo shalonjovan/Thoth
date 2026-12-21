@@ -31,7 +31,7 @@
 ## Phase 0 — Plan (this file) — commit `docs: production hardening plan`
 
 ## Phase 1 — Packaging, config, logging, migrations, CI
-**Files:** `src/thoth/config.py` (validated EnvConfig: database URL, agent engine, auth token, semantic auto, AO/Jev/OpenRouter settings, log level), `Dockerfile`, `docker-compose.yml` (thoth + postgres; AO stack external), `.dockerignore`, `.github/workflows/ci.yml` (pytest on push), `alembic.ini` + `migrations/` (env.py wired to canonical metadata, baseline migration), `src/thoth/logging_setup.py` (structured JSON logs), `/health/live` + `/ready` (DB + AO checks).
+**Files:** `src/thoth/config.py` (validated EnvConfig: database URL, agent engine, auth token, semantic auto, AO/Jev/Sandbase settings, log level), `Dockerfile`, `docker-compose.yml` (thoth + postgres; AO stack external), `.dockerignore`, `.github/workflows/ci.yml` (pytest on push), `alembic.ini` + `migrations/` (env.py wired to canonical metadata, baseline migration), `src/thoth/logging_setup.py` (structured JSON logs), `/health/live` + `/ready` (DB + AO checks).
 **Tests:** config validation rejects bad values; migration upgrade creates schema on temp DB equivalent to create_all; /ready reports DB ok.
 
 ## Phase 2 — Security: auth enforcement, SSRF guard, rate limiting

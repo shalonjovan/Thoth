@@ -1124,8 +1124,8 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
     if agent_enabled(context):
         try:
             from thoth.layer3.agent import make_orchestrator
-            from thoth.layer3.agent_client import OpenRouterClient
-            client = (context or {}).get("_agent_client") or OpenRouterClient()
+            from thoth.layer3.agent_client import SandbaseClient
+            client = (context or {}).get("_agent_client") or SandbaseClient()
             return merge_agent_trace(
                 make_orchestrator(client, context).ask(session, question, context))
         except Exception:

@@ -29,7 +29,7 @@ import time
 from sqlalchemy.orm import Session
 
 from thoth.layer1.catalogue import catalogue as catalogue_fn
-from thoth.layer3.agent_client import AgentUnavailable, OpenRouterClient
+from thoth.layer3.agent_client import AgentUnavailable, SandbaseClient
 from thoth.layer3.understanding import ParsedQuery, parse_question
 from thoth.layer3.validation import validate_claims
 
@@ -200,7 +200,7 @@ class CustomAgentOrchestrator:
     answer -> evaluate. Every LLM step falls back to deterministic output."""
 
     def __init__(self, client=None):
-        self.client = client or OpenRouterClient()
+        self.client = client or SandbaseClient()
 
     def ask(self, session: Session, question: str, context: dict | None = None) -> dict:
         from thoth.layer3.answer import _deterministic_ask
