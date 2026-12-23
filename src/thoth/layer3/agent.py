@@ -253,6 +253,14 @@ class UnderstandAgent:
                 notes.append(f"comparison_geography {comp_val} rejected (same as geography)")
             else:
                 notes.append(f"comparison_geography {comp_val} rejected (not in catalogue)")
+        if deterministic.geography_code != "ALL_INDIA" \
+                and merged.geography_code != deterministic.geography_code:
+            attempted = merged.geography_code
+            notes.append(f"geography_code {attempted} rejected "
+                         f"(overrides parsed geography {deterministic.geography_code})")
+            merged.geography_code = deterministic.geography_code
+            merged.geography_name = deterministic.geography_name
+            merged.geography_codes = list(deterministic.geography_codes)
 
         # categories (codes, names, multi-category lists) against loaded hierarchy
         cat_accepted = None
@@ -307,6 +315,17 @@ class UnderstandAgent:
             if not merged.category_codes or cat_accepted not in merged.category_codes:
                 merged.category_codes = [cat_accepted] + [
                     c for c in merged.category_codes if c != cat_accepted]
+        # A confidently parsed category (non-default) is owned by the
+        # deterministic parser: the LLM may agree but may not silently swap in
+        # a different/narrower series the question did not establish.
+        if deterministic.category_code not in (None, "GEN") \
+                and merged.category_code != deterministic.category_code:
+            attempted = merged.category_code
+            notes.append(f"category_code {attempted} rejected "
+                         f"(overrides parsed category {deterministic.category_code})")
+            merged.category_code = deterministic.category_code
+            merged.category_name = deterministic.category_name
+            merged.category_codes = list(deterministic.category_codes)
 
         # query parameters
         top_val = data.get("top_n")

@@ -235,3 +235,29 @@ def test_llm_threshold_analysis_requires_threshold(session):
     assert parsed.analysis is None
     assert any("analysis leaf_item_threshold rejected" in n
                for n in detail["notes"])
+
+
+def test_llm_cannot_override_confidently_parsed_category(session):
+    q = "What was eating out inflation in September 2026?"
+    det = parse_question(q)
+    assert det.category_code == "11"
+    (parsed, detail), _ = _parse(session, q, {
+        "category_code": "02", "category_codes": ["02"],
+        "period_code": "2026-09", "measurement": "YOY_INFLATION",
+    })
+    assert parsed.category_code == "11"
+    assert parsed.category_name == det.category_name
+    assert parsed.category_codes == det.category_codes
+    assert any("category_code 02 rejected" in n for n in detail["notes"])
+
+
+def test_llm_cannot_override_confidently_parsed_geography(session):
+    q = "What was CPI inflation in Tamil Nadu in September 2026?"
+    det = parse_question(q)
+    assert det.geography_code == "TAMIL_NADU"
+    (parsed, detail), _ = _parse(session, q, {
+        "geography_code": "ALL_INDIA", "comparison_geography": "ALL_INDIA",
+        "period_code": "2026-09", "measurement": "YOY_INFLATION",
+    })
+    assert parsed.geography_code == "TAMIL_NADU"
+    assert any("geography_code ALL_INDIA rejected" in n for n in detail["notes"])
