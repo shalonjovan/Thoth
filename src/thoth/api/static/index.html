@@ -6,7 +6,7 @@
 <title>Thoth — AI-First Statistical Intelligence</title>
 <meta name="description" content="Ask India's official statistics questions and get validated, traceable answers with evidence.">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-<link rel="stylesheet" href="/static/app.css?v=8">
+<link rel="stylesheet" href="/static/app.css?v=9">
 </head>
 <body>
 <div class="app">
@@ -25,6 +25,10 @@
       <button data-tab="ask" class="active">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10H9l-5 4v-14z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
         <span>Ask</span>
+      </button>
+      <button data-tab="history">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 1.8"/></svg>
+        <span>Question history</span>
       </button>
       <button data-tab="ontology">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M8.2 6h7.6M7.2 8.1l3.6 7.8M16.8 8.1l-3.6 7.8"/></svg>
@@ -148,32 +152,61 @@
           <div class="grid">
             <div class="card">
               <h3><span class="card-num">01</span> Query used <small>— what was retrieved &amp; how</small></h3>
-              <pre id="queryUsed">—</pre>
-              <details><summary>Equivalent SQL</summary><pre id="querySql">—</pre></details>
+              <pre id="queryUsed" data-ledger="queryUsed">—</pre>
+              <details><summary>Equivalent SQL</summary><pre id="querySql" data-ledger="querySql">—</pre></details>
             </div>
             <div class="card">
               <h3><span class="card-num">02</span> Plan <small>— intent &amp; operations</small></h3>
-              <pre id="planPre">—</pre>
+              <pre id="planPre" data-ledger="planPre">—</pre>
             </div>
             <div class="card span-2">
               <h3><span class="card-num">03</span> Evidence <small>— observations behind every number</small></h3>
-              <div id="evidenceDiv">—</div>
+              <div id="evidenceDiv" data-ledger="evidenceDiv">—</div>
             </div>
             <div class="card">
               <h3><span class="card-num">04</span> Calculations &amp; sources</h3>
-              <div id="calcDiv">—</div>
+              <div id="calcDiv" data-ledger="calcDiv">—</div>
             </div>
             <div class="card">
               <h3><span class="card-num">05</span> Validation</h3>
-              <div id="validDiv">—</div>
+              <div id="validDiv" data-ledger="validDiv">—</div>
             </div>
             <div class="card span-2">
               <h3><span class="card-num">06</span> Graph evidence <small>— relation ≠ evidence status</small></h3>
-              <div id="graphDiv">—</div>
+              <div id="graphDiv" data-ledger="graphDiv">—</div>
             </div>
-            <div class="card span-2" id="externalCard">
+            <div class="card span-2" id="externalCard" data-ledger-card="externalCard">
               <h3><span class="card-num">07</span> External estimate <small>— web-acquired, unverified, never official</small></h3>
-              <div id="externalDiv">—</div>
+              <div id="externalDiv" data-ledger="externalDiv">—</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-history" class="hidden">
+        <div class="page-head history-head">
+          <p class="eyebrow">Layer 3 · recorded work</p>
+          <h1>Question history</h1>
+          <p class="lede">Every question asked of Thoth is saved with its answer, layer trace and evidence ledger — reopen any record exactly as it was shown.</p>
+        </div>
+        <div class="history-toolbar card">
+          <div>
+            <p class="card-eyebrow">Saved questions</p>
+            <span id="historyCount" class="muted">Loading history…</span>
+          </div>
+          <button type="button" class="btn secondary" id="historyRefreshBtn">
+            <span>Refresh</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4.5V11h-6.5"/></svg>
+          </button>
+        </div>
+        <div class="history-layout">
+          <div class="history-list-panel">
+            <div class="history-list" id="historyList" aria-label="Recorded questions"></div>
+            <p id="historyListEmpty" class="history-empty muted hidden">No questions recorded yet. Ask Thoth a question, then return here to replay its answer and evidence.</p>
+          </div>
+          <div id="historyDetail" class="history-detail">
+            <div class="card history-placeholder">
+              <p class="muted">Select a recorded question to replay its answer, trace and evidence.</p>
             </div>
           </div>
         </div>
@@ -229,5 +262,5 @@
     </footer>
   </div>
 </div>
-<script src="/static/app.js?v=12" defer></script>
+<script src="/static/app.js?v=13" defer></script>
 </body></html>

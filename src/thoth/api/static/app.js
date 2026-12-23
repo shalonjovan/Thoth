@@ -147,35 +147,43 @@ function traceEventHtml(event){
       (actions?'<div class="trace-actions">'+actions+'</div>':'')+
     '</div></li>';
 }
-function renderTrace(trace){
-  const card=document.getElementById('traceCard'), host=document.getElementById('traceSteps');
-  if(!card||!host)return;
+function traceStepsHtml(trace){
+  if(!Array.isArray(trace)||!trace.length)return '';
+  const grouped={}; TRACE_ORDER.forEach(k=>grouped[k]=[]);
+  trace.forEach(event=>{if(event&&grouped[event.layer])grouped[event.layer].push(event);});
+  return TRACE_ORDER.map(layer=>{
+    const events=grouped[layer], meta=TRACE_META[layer], status=traceWorstStatus(events);
+    const hints=[...new Set(events.filter(e=>e.step!=='question').map(traceSummary).filter(Boolean))].slice(0,2).join(' · ');
+    const count=events.length?events.length+' step'+(events.length===1?'':'s'):'no steps';
+    return '<li class="trace-step" data-status="'+status+'">'+
+      '<details class="trace-layer">'+
+        '<summary>'+
+          '<span class="trace-num">'+meta.num+'</span>'+
+          '<span class="trace-step-copy"><strong>'+meta.name+'</strong><small>'+meta.sub+'</small></span>'+
+          '<span class="trace-step-hint"><span class="trace-hint-text" title="'+esc(hints||'Nothing recorded')+'">'+(hints?esc(hints):'Nothing recorded')+'</span>'+
+            '<span class="trace-count">'+esc(count)+'</span></span>'+
+          '<span class="trace-dot" data-status="'+status+'" aria-hidden="true"></span>'+
+          '<span class="visually-hidden">Layer status: '+esc(status)+'</span>'+
+          '<span class="trace-chevron" aria-hidden="true"></span>'+
+        '</summary>'+
+        '<div class="trace-events">'+(events.length?events.map(traceEventHtml).join(''):'<p class="trace-empty">No steps recorded for this layer.</p>')+'</div>'+
+      '</details></li>';
+  }).join('');
+}
+function renderTraceInto(trace, card){
+  if(!card)return;
+  const host=card.querySelector('.trace-steps');
+  if(!host)return;
   try{
-    if(!Array.isArray(trace)||!trace.length){card.classList.add('hidden');host.innerHTML='';return;}
-    const grouped={}; TRACE_ORDER.forEach(k=>grouped[k]=[]);
-    trace.forEach(event=>{if(event&&grouped[event.layer])grouped[event.layer].push(event);});
-    host.innerHTML=TRACE_ORDER.map(layer=>{
-      const events=grouped[layer], meta=TRACE_META[layer], status=traceWorstStatus(events);
-      const hints=[...new Set(events.filter(e=>e.step!=='question').map(traceSummary).filter(Boolean))].slice(0,2).join(' · ');
-      const count=events.length?events.length+' step'+(events.length===1?'':'s'):'no steps';
-      return '<li class="trace-step" data-status="'+status+'">'+
-        '<details class="trace-layer">'+
-          '<summary>'+
-            '<span class="trace-num">'+meta.num+'</span>'+
-            '<span class="trace-step-copy"><strong>'+meta.name+'</strong><small>'+meta.sub+'</small></span>'+
-            '<span class="trace-step-hint"><span class="trace-hint-text" title="'+esc(hints||'Nothing recorded')+'">'+(hints?esc(hints):'Nothing recorded')+'</span>'+
-              '<span class="trace-count">'+esc(count)+'</span></span>'+
-            '<span class="trace-dot" data-status="'+status+'" aria-hidden="true"></span>'+
-            '<span class="visually-hidden">Layer status: '+esc(status)+'</span>'+
-            '<span class="trace-chevron" aria-hidden="true"></span>'+
-          '</summary>'+
-          '<div class="trace-events">'+(events.length?events.map(traceEventHtml).join(''):'<p class="trace-empty">No steps recorded for this layer.</p>')+'</div>'+
-        '</details></li>';
-    }).join('');
-    card.classList.remove('hidden');
+    const html=traceStepsHtml(trace);
+    host.innerHTML=html;
+    card.classList.toggle('hidden',!html);
   }catch(e){
     card.classList.add('hidden'); host.innerHTML='';
   }
+}
+function renderTrace(trace){
+  renderTraceInto(trace, document.getElementById('traceCard'));
 }
 async function focusOntologyNode(nodeId){
   const tabBtn=document.querySelector('nav button[data-tab="ontology"]');
@@ -204,32 +212,28 @@ async function focusOntologyNode(nodeId){
   const host=document.querySelector('.graphHost[data-graph="ontology"]');
   if(host)host.scrollIntoView({behavior:'smooth',block:'start'});
 }
-document.getElementById('traceSteps')?.addEventListener('click',event=>{
+document.addEventListener('click',event=>{
   const btn=event.target.closest('[data-ontology-node]');
   if(btn)focusOntologyNode(btn.dataset.ontologyNode);
 });
-function renderAnswer(j){
-  document.getElementById('result').classList.remove('hidden');
-  const badge=document.getElementById('statusBadge'); badge.className='badge '+(j.status||''); badge.textContent=j.status||'';
-  document.getElementById('answerText').innerHTML=answerHtml(j.answer||'(no answer text)');
-  renderTrace(j.layer_trace);
+function ledgerParts(j){
   const ev=j.evidence_bundle||{}, plan=j.plan||{}, parsed=j.parsed_query||{};
-  document.getElementById('queryUsed').textContent=ev.query_summary||'—';
-  document.getElementById('querySql').textContent=ev.query_sql_like||'—';
-  document.getElementById('planPre').textContent=
+  const queryUsed=ev.query_summary||'—';
+  const querySql=ev.query_sql_like||'—';
+  const planPre=
     'intent: '+plan.intent+'\nperiod: '+(plan.period_start||'?')+' … '+(plan.period_end||'?')+
     '\noperations:\n- '+(plan.operations||[]).join('\n- ')+
     (plan.missing_datasets&&plan.missing_datasets.length?'\nmissing:\n- '+plan.missing_datasets.map(m=>m.reason).join('\n- '):'')+
     (plan.clarification_needed&&plan.clarification_needed.length?'\nclarifications:\n- '+plan.clarification_needed.join('\n- '):'');
   const obs=ev.observations||[];
-  document.getElementById('evidenceDiv').innerHTML=obs.length?
+  let evidenceHtml=obs.length?
     '<table><tr><th>Period</th><th>Value</th><th>Unit</th><th>Release</th><th>Observation ID</th></tr>'+
     obs.slice(0,60).map(o=>'<tr><td>'+esc(o.period||'')+'</td><td>'+esc(o.value)+'</td><td>'+esc(o.unit||'')+'</td><td>'+esc(o.release_status||'')+'</td><td><code>'+esc((o.observation_id||'').slice(0,12))+'…</code></td></tr>').join('')+
     (obs.length>60?'<tr><td colspan="5" class="muted">… '+(obs.length-60)+' more</td></tr>':'')+'</table>'
     :'<span class="muted">No observations (see plan / missing data).</span>';
   const revs=ev.source_revisions||[];
   if(revs.length){
-    document.getElementById('evidenceDiv').innerHTML+='<p class="muted"><strong>Preserved source revision</strong> — pinned assignment fixture (as on 3 Dec 2026) and live source version kept side by side:</p>'+
+    evidenceHtml+='<p class="muted"><strong>Preserved source revision</strong> — pinned assignment fixture (as on 3 Dec 2026) and live source version kept side by side:</p>'+
       '<table><tr><th>Indicator</th><th>Period · geography</th><th>Fixture value</th><th>Live source value</th><th>Live fetched</th></tr>'+
       revs.map(r=>'<tr><td>'+esc(r.indicator)+'</td><td>'+esc(r.period)+' · '+esc(r.geography)+'</td><td>'+esc(r.fixture_value)+'</td><td>'+esc(r.live_value)+'</td><td>'+esc(r.live_publication_date||'—')+'</td></tr>').join('')+
       '</table>';
@@ -240,30 +244,220 @@ function renderAnswer(j){
   const relSummary=rels.length
     ? rels.length+' vintage'+(rels.length===1?'':'s')+' · '+Object.entries(relCounts).map(([s,n])=>n+' '+s).join(', ')
     : '—';
-  document.getElementById('calcDiv').innerHTML=
+  const calcHtml=
     '<ul>'+((ev.calculations||[]).map(c=>'<li>'+esc(c)+'</li>').join('')||'<li class="muted">—</li>')+'</ul>'+
     '<p class="muted">Graph version: <code>'+esc(ctx.graph_version||'—')+'</code> · Releases: '+esc(relSummary)+'</p>'+
     (rels.length?'<details><summary>Release vintages ('+rels.length+')</summary><pre>'+esc(rels.map(r=>r.source_release_id+' ('+r.status+')').join('\n'))+'</pre></details>':'');
   const ge=ev.graph_evidence||[];
-  document.getElementById('graphDiv').innerHTML=ge.length?
+  const graphHtml=ge.length?
     '<table><tr><th>Edge</th><th>Relation</th><th>Evidence status</th><th>Lag</th><th>Claim allowed</th></tr>'+
     ge.map(e=>'<tr><td>'+esc(e.source)+' → '+esc(e.target)+'</td><td>'+esc(e.relation_type)+'</td><td>'+esc(e.evidence_status||'structural')+'</td><td>'+esc(((e.properties||{}).lag||{}).value??'—')+'</td><td>'+esc(e.causal_claim_allowed)+'</td></tr>').join('')+'</table>'
     :'<span class="muted">No graph evidence used for this answer.</span>';
-  const ext=ev.external_estimate, extCard=document.getElementById('externalCard');
-  if(ext){extCard.classList.remove('hidden');
-    document.getElementById('externalDiv').innerHTML='<p><b>'+esc(ext.value)+' '+esc(ext.unit||'')+'</b> — credibility '+esc(ext.credibility)+' / 1.00 · '+esc(ext.domains.length)+' independent sources</p><pre>'+esc(ext.domains.join(', '))+'</pre><p class="muted">External web estimate — lower credibility than official statistics. Stored separately, never merged into official data.</p>';}
-  else extCard.classList.add('hidden');
+  const ext=ev.external_estimate;
+  const externalHtml=ext
+    ?'<p><b>'+esc(ext.value)+' '+esc(ext.unit||'')+'</b> — credibility '+esc(ext.credibility)+' / 1.00 · '+esc(ext.domains.length)+' independent sources</p><pre>'+esc(ext.domains.join(', '))+'</pre><p class="muted">External web estimate — lower credibility than official statistics. Stored separately, never merged into official data.</p>'
+    :'';
   const cv=ev.claim_validation||{};
-  document.getElementById('validDiv').innerHTML='<p>'+(cv.valid?'<span class="valid-ok">✓</span> Claim &amp; number validation passed':'<span class="valid-warn">⚠</span> Issues: '+esc((cv.issues||[]).join('; ')))+'</p>'+
+  let validHtml='<p>'+(cv.valid?'<span class="valid-ok">✓</span> Claim &amp; number validation passed':'<span class="valid-warn">⚠</span> Issues: '+esc((cv.issues||[]).join('; ')))+'</p>'+
     '<p class="muted">Parsed: intent='+esc(parsed.intent||'')+', measure='+esc(parsed.measurement||'')+', geography='+esc(parsed.geography_code||'')+', category='+esc(parsed.category_code||'')+', sector='+esc(parsed.sector||'')+'</p>';
-  const _tr=ev.agent_trace; if(_tr&&_tr.length){document.getElementById('validDiv').innerHTML+='<p class="muted">Agent trace: '+_tr.map(s=>s.step+':'+(s.ok?'ok':'FAILED')).join(' · ')+'</p>';}
+  const _tr=ev.agent_trace;
+  if(_tr&&_tr.length){validHtml+='<p class="muted">Agent trace: '+_tr.map(s=>esc(s.step)+':'+(s.ok?'ok':'FAILED')).join(' · ')+'</p>';}
+  return {queryUsed,querySql,planPre,evidenceHtml,calcHtml,graphHtml,externalHtml,validHtml};
+}
+function renderLedgerIn(root, parts){
+  if(!root)return;
+  const put=(name,value,html)=>{
+    const el=root.querySelector('[data-ledger="'+name+'"]');
+    if(!el)return;
+    if(html)el.innerHTML=value; else el.textContent=value;
+  };
+  put('queryUsed',parts.queryUsed);
+  put('querySql',parts.querySql);
+  put('planPre',parts.planPre);
+  put('evidenceDiv',parts.evidenceHtml,true);
+  put('calcDiv',parts.calcHtml,true);
+  put('validDiv',parts.validHtml,true);
+  put('graphDiv',parts.graphHtml,true);
+  const extCard=root.querySelector('[data-ledger-card="externalCard"]');
+  const extDiv=root.querySelector('[data-ledger="externalDiv"]');
+  if(parts.externalHtml){
+    if(extCard)extCard.classList.remove('hidden');
+    if(extDiv)extDiv.innerHTML=parts.externalHtml;
+  }else{
+    if(extCard)extCard.classList.add('hidden');
+    if(extDiv)extDiv.innerHTML='—';
+  }
+}
+function renderAnswer(j){
+  document.getElementById('result').classList.remove('hidden');
+  const badge=document.getElementById('statusBadge'); badge.className='badge '+(j.status||''); badge.textContent=j.status||'';
+  document.getElementById('answerText').innerHTML=answerHtml(j.answer||'(no answer text)');
+  renderTrace(j.layer_trace);
+  renderLedgerIn(document.getElementById('result'), ledgerParts(j));
   const res=document.getElementById('result');
   if(res)res.scrollIntoView({behavior:'smooth',block:'start'});
 }
+/* ---------- question history ---------- */
+let historySelectedId=null, historyRequestSeq=0, historyDetailSeq=0;
+function formatHistoryTime(value){
+  if(!value)return '—';
+  const d=new Date(value);
+  return isNaN(d.getTime())?String(value):d.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
+}
+function formatHistoryDuration(ms){
+  const n=Number(ms)||0;
+  return n>=1000?(n/1000).toFixed(2)+' s':n+' ms';
+}
+function historyStatusBadge(status){
+  const s=status||'UNKNOWN';
+  return '<span class="badge '+esc(s)+'">'+esc(s)+'</span>';
+}
+function renderHistoryList(rows){
+  const list=document.getElementById('historyList'), empty=document.getElementById('historyListEmpty');
+  if(!list)return;
+  if(!rows.length){
+    list.innerHTML='';
+    if(empty)empty.classList.remove('hidden');
+    return;
+  }
+  if(empty)empty.classList.add('hidden');
+  list.innerHTML=rows.map(row=>{
+    const active=row.run_id===historySelectedId;
+    const steps=Number(row.layer_count)||0;
+    return '<button type="button" class="history-item'+(active?' active':'')+'" data-run-id="'+esc(row.run_id)+'" aria-pressed="'+(active?'true':'false')+'">'+
+      '<span class="history-item-top">'+historyStatusBadge(row.status)+
+        '<time class="history-time" datetime="'+esc(row.created_at||'')+'">'+esc(formatHistoryTime(row.created_at))+'</time></span>'+
+      '<span class="history-question">'+esc(row.question||'(no question text)')+'</span>'+
+      '<span class="history-item-meta">'+esc(row.engine||'—')+' · '+steps+' layer step'+(steps===1?'':'s')+' · '+esc(formatHistoryDuration(row.duration_ms))+'</span>'+
+      (row.answer_preview?'<span class="history-preview">'+esc(row.answer_preview)+'</span>':'')+
+    '</button>';
+  }).join('');
+}
+function renderHistoryDetail(record){
+  const detail=document.getElementById('historyDetail');
+  if(!detail)return;
+  const status=record.status||'UNKNOWN';
+  const traceHtml=traceStepsHtml(record.layer_trace);
+  detail.innerHTML=
+    '<div class="history-record-head card">'+
+      '<div class="history-record-top"><p class="card-eyebrow">Recorded question</p>'+historyStatusBadge(status)+'</div>'+
+      '<h2 class="history-record-question">'+esc(record.question||'')+'</h2>'+
+      '<dl class="history-meta-list">'+
+        '<div><dt>Asked</dt><dd><time datetime="'+esc(record.created_at||'')+'">'+esc(formatHistoryTime(record.created_at))+'</time></dd></div>'+
+        '<div><dt>Engine</dt><dd>'+esc(record.engine||'—')+'</dd></div>'+
+        '<div><dt>Duration</dt><dd>'+esc(formatHistoryDuration(record.duration_ms))+'</dd></div>'+
+        '<div><dt>Run ID</dt><dd><code>'+esc(record.run_id||record.question_id||'')+'</code></dd></div>'+
+      '</dl>'+
+    '</div>'+
+    '<div class="answer-card">'+
+      '<div class="answer-head"><p class="card-eyebrow">Answer</p>'+historyStatusBadge(status)+'</div>'+
+      '<div class="answer-text">'+answerHtml(record.answer||'(no answer text)')+'</div>'+
+    '</div>'+
+    '<section class="trace-card'+(traceHtml?'':' hidden')+'">'+
+      '<div class="trace-head"><div><p class="card-eyebrow">Question trace</p><h2>How this answer was built</h2></div>'+
+      '<p class="trace-lede">Replayed from the saved layer trace — Layer 3 understanding and plan → Layer 2 semantics → Layer 1 data → validation.</p></div>'+
+      '<ol class="trace-steps">'+traceHtml+'</ol>'+
+    '</section>'+
+    '<div class="section-head"><h2>Evidence ledger</h2><p>Replayed from the evidence bundle stored with this answer.</p></div>'+
+    '<div class="grid">'+
+      '<div class="card">'+
+        '<h3><span class="card-num">01</span> Query used <small>— what was retrieved &amp; how</small></h3>'+
+        '<pre data-ledger="queryUsed">—</pre>'+
+        '<details><summary>Equivalent SQL</summary><pre data-ledger="querySql">—</pre></details>'+
+      '</div>'+
+      '<div class="card">'+
+        '<h3><span class="card-num">02</span> Plan <small>— intent &amp; operations</small></h3>'+
+        '<pre data-ledger="planPre">—</pre>'+
+      '</div>'+
+      '<div class="card span-2">'+
+        '<h3><span class="card-num">03</span> Evidence <small>— observations behind every number</small></h3>'+
+        '<div data-ledger="evidenceDiv">—</div>'+
+      '</div>'+
+      '<div class="card">'+
+        '<h3><span class="card-num">04</span> Calculations &amp; sources</h3>'+
+        '<div data-ledger="calcDiv">—</div>'+
+      '</div>'+
+      '<div class="card">'+
+        '<h3><span class="card-num">05</span> Validation</h3>'+
+        '<div data-ledger="validDiv">—</div>'+
+      '</div>'+
+      '<div class="card span-2">'+
+        '<h3><span class="card-num">06</span> Graph evidence <small>— relation ≠ evidence status</small></h3>'+
+        '<div data-ledger="graphDiv">—</div>'+
+      '</div>'+
+      '<div class="card span-2" data-ledger-card="externalCard">'+
+        '<h3><span class="card-num">07</span> External estimate <small>— web-acquired, unverified, never official</small></h3>'+
+        '<div data-ledger="externalDiv">—</div>'+
+      '</div>'+
+    '</div>';
+  renderLedgerIn(detail, ledgerParts(record));
+}
+async function openHistoryRun(runId){
+  if(!runId)return;
+  historySelectedId=runId;
+  document.querySelectorAll('#historyList .history-item').forEach(btn=>{
+    const on=btn.dataset.runId===runId;
+    btn.classList.toggle('active',on);
+    btn.setAttribute('aria-pressed',on?'true':'false');
+  });
+  const detail=document.getElementById('historyDetail');
+  if(!detail)return;
+  const seq=++historyDetailSeq;
+  detail.setAttribute('aria-busy','true');
+  try{
+    const r=await fetch('/questions/'+encodeURIComponent(runId));
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+    if(seq!==historyDetailSeq)return;
+    renderHistoryDetail(j);
+  }catch(e){
+    if(seq!==historyDetailSeq)return;
+    detail.innerHTML='<div class="card history-error" role="alert"><p class="muted">Could not load this recorded question.</p><p>'+esc(e.message||String(e))+'</p></div>';
+  }finally{
+    if(seq===historyDetailSeq)detail.setAttribute('aria-busy','false');
+  }
+}
+async function loadHistory(){
+  const list=document.getElementById('historyList'), count=document.getElementById('historyCount'), empty=document.getElementById('historyListEmpty');
+  if(!list)return;
+  const seq=++historyRequestSeq;
+  if(count)count.textContent='Loading history…';
+  if(empty)empty.classList.add('hidden');
+  try{
+    const r=await fetch('/questions?limit=100');
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||(r.status===401?'Authentication required':('HTTP '+r.status)));
+    if(seq!==historyRequestSeq)return;
+    const rows=Array.isArray(j.questions)?j.questions:[];
+    if(count)count.textContent=rows.length
+      ? rows.length+' saved question'+(rows.length===1?'':'s')+' · newest first'
+      : 'No saved questions yet';
+    if(!rows.length){
+      renderHistoryList([]);
+      const detail=document.getElementById('historyDetail');
+      if(detail)detail.innerHTML='<div class="card history-placeholder"><p class="muted">No recorded questions to replay yet.</p></div>';
+      return;
+    }
+    let selected=rows.find(row=>row.run_id===historySelectedId);
+    if(!selected){ selected=rows[0]; historySelectedId=selected.run_id; }
+    renderHistoryList(rows);
+    openHistoryRun(selected.run_id);
+  }catch(e){
+    if(seq!==historyRequestSeq)return;
+    if(count)count.textContent='Could not load history';
+    list.innerHTML='<p class="history-error" role="alert">'+esc(e.message||String(e))+'</p>';
+  }
+}
+document.getElementById('historyRefreshBtn')?.addEventListener('click',()=>{loadHistory();});
+document.addEventListener('click',event=>{
+  const item=event.target.closest('#historyList .history-item');
+  if(item)openHistoryRun(item.dataset.runId);
+});
 /* ---------- tabs ---------- */
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active')); b.classList.add('active');
-  ['ask','ontology','causal','unified','catalogue'].forEach(t=>document.getElementById('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab));
+  ['ask','history','ontology','causal','unified','catalogue'].forEach(t=>document.getElementById('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab));
+  if(b.dataset.tab==='history')loadHistory();
   if(b.dataset.tab==='catalogue')loadCatalogue();
   if(['ontology','causal','unified'].includes(b.dataset.tab))loadGraph(b.dataset.tab);
 });
@@ -654,11 +848,13 @@ function renderGraph(kind,j){
   }).catch(()=>{});
 })();
 
-/* deep-link: #ontology / #causal / #unified / #catalogue / #ask opens that tab */
+/* deep-link: #ontology / #causal / #unified / #catalogue / #history / #ask opens that tab; /history opens history */
 (function(){
+  const path=location.pathname.replace(/\/+$/,'')||'/';
   const tab=(location.hash||'').slice(1);
-  if(['ontology','causal','unified','catalogue','ask'].includes(tab)){
-    const btn=document.querySelector('nav button[data-tab="'+tab+'"]');
+  const initial=path==='/history'?'history':tab;
+  if(['ontology','causal','unified','catalogue','history','ask'].includes(initial)){
+    const btn=document.querySelector('nav button[data-tab="'+initial+'"]');
     if(btn)btn.click();
   }
 })();
