@@ -241,7 +241,22 @@ class CustomAgentOrchestrator:
             trace[-1]["detail"] = parsed[1]
 
         # 2) deterministic tools do all retrieval/calculation/validation
+        t_tools = time.time()
         result = _deterministic_ask(session, question, context, parsed_override=parsed_override)
+        bundle = result.get("evidence_bundle") or {}
+        plan = result.get("plan") or {}
+        trace.append({
+            "step": "tools",
+            "ok": result.get("status") != "ERROR",
+            "ms": round((time.time() - t_tools) * 1000),
+            "detail": {
+                "status": result.get("status"),
+                "primary_dataset": plan.get("primary_dataset"),
+                "observations": len(bundle.get("observations") or []),
+                "calculations": bundle.get("calculations") or [],
+                "draft_answer": result.get("answer") or "",
+            },
+        })
         result.setdefault("evidence_bundle", {})["agent_trace"] = trace
 
         if result.get("status") not in ("ANSWERED", "ANSWERED_EXTERNAL"):
@@ -251,6 +266,7 @@ class CustomAgentOrchestrator:
         rewritten = _step("answer", lambda: AnswerAgent(self.client).rewrite(question, result))
         if rewritten:
             text, messages = rewritten
+            trace[-1]["detail"] = {"text": text, "chars": len(text)}
             bundle = result.get("evidence_bundle") or {}
             computed = _bundle_numbers(bundle)
             draft_numbers = _all_numbers(result.get("answer") or "")
@@ -258,8 +274,9 @@ class CustomAgentOrchestrator:
             import re as _re
             computed += [float(x) for x in _re.findall(r"-?\d+\.\d{2}", result.get("answer") or "")]
             vals = validate_claims(text, bundle.get("graph_evidence") or [], computed)
+            issues = vals.get("issues") or []
             trace.append({"step": "answer_validation", "ok": bool(vals.get("valid")),
-                          "detail": vals.get("issues")})
+                          "detail": {"valid": bool(vals.get("valid")), "issues": issues}})
             if vals.get("valid"):
                 verdict = _step("evaluate", lambda: EvaluatorAgent(self.client).evaluate(
                     messages, allowed_numbers=computed + draft_numbers))
@@ -267,6 +284,8 @@ class CustomAgentOrchestrator:
                     trace[-1]["detail"] = verdict
                     result.setdefault("evidence_bundle", {})["agent_evaluation"] = verdict
                 if verdict and verdict.get("overall_ok"):
+                    trace.append({"step": "accept", "ok": True,
+                                  "detail": {"mode": "rewrite"}})
                     result = dict(result)
                     result["answer"] = text
                     result["evidence_bundle"] = {**bundle, "agent_trace": trace,

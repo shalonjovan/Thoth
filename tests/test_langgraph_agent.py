@@ -39,6 +39,57 @@ def test_langgraph_evaluator_reject_falls_back_to_draft(session):
     assert r["evidence_bundle"]["agent_evaluation"]["overall_ok"] is False
 
 
+def test_langgraph_agent_trace_captures_each_agent_output(session):
+    fake = FakeClient()
+    r = ask(session, Q, {"agent": True, "_agent_client": fake,
+                         "agent_engine": "langgraph"})
+    trace = r["evidence_bundle"]["agent_trace"]
+    assert [s["step"] for s in trace] == [
+        "understand", "tools", "answer", "answer_validation", "evaluate", "accept"]
+    by_step = {s["step"]: s for s in trace}
+    assert by_step["tools"]["detail"]["status"] == "ANSWERED"
+    assert by_step["tools"]["detail"]["observations"] >= 1
+    assert by_step["tools"]["detail"]["primary_dataset"]
+    assert by_step["tools"]["detail"]["draft_answer"]
+    assert by_step["answer"]["detail"]["text"] == r["answer"]
+    assert by_step["answer"]["detail"]["chars"] == len(r["answer"])
+    assert by_step["answer_validation"]["detail"]["valid"] is True
+    assert by_step["evaluate"]["detail"]["overall_ok"] is True
+    assert by_step["accept"]["detail"] == {"mode": "rewrite"}
+
+
+def test_langgraph_agent_trace_evaluator_rejection_keeps_rewrite_output(session):
+    fake = FakeClient(evaluator_ok=False)
+    r = ask(session, Q, {"agent": True, "_agent_client": fake,
+                         "agent_engine": "langgraph"})
+    trace = r["evidence_bundle"]["agent_trace"]
+    steps = [s["step"] for s in trace]
+    assert "accept" not in steps
+    assert steps[-2:] == ["evaluate", "evaluate_fallback"]
+    by_step = {s["step"]: s for s in trace}
+    assert "7.29%" in by_step["answer"]["detail"]["text"]
+    assert "evaluator rejected" in by_step["evaluate_fallback"]["detail"]
+
+
+def test_langgraph_agent_trace_answer_failure(session):
+    class FailAnswerClient(FakeClient):
+        def chat(self, messages, **kw):
+            system = messages[0].get("content", "") if messages else ""
+            if "answer-writing agent" in system:
+                self.calls.append(messages)
+                from thoth.layer3.agent_client import AgentUnavailable
+                raise AgentUnavailable("answer outage")
+            return super().chat(messages, **kw)
+
+    r = ask(session, Q, {"agent": True, "_agent_client": FailAnswerClient(),
+                         "agent_engine": "langgraph"})
+    assert r["status"] == "ANSWERED"
+    trace = r["evidence_bundle"]["agent_trace"]
+    assert [s["step"] for s in trace] == [
+        "understand", "tools", "answer", "evaluate_fallback"]
+    assert "answer agent unavailable" in trace[-1]["detail"]
+
+
 def test_chat_model_wraps_sandbase_client(monkeypatch):
     from thoth.layer3.graph_agent import SandbaseChatModel
     from thoth.layer3.agent_client import SandbaseClient

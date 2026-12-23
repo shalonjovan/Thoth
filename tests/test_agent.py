@@ -133,3 +133,96 @@ def test_agent_special_analysis_intent_override_rejected(session):
 def test_no_agent_by_default(session):
     r = ask(session, Q)
     assert "agent_trace" not in r["evidence_bundle"]
+
+
+def _agent_steps(result):
+    return result["evidence_bundle"]["agent_trace"]
+
+
+def _agent_step(result, name):
+    return next(s for s in _agent_steps(result) if s["step"] == name)
+
+
+def test_custom_agent_trace_captures_each_agent_output(session):
+    fake = FakeClient()
+    r = ask(session, Q, {"agent": True, "_agent_client": fake,
+                         "agent_engine": "custom"})
+    trace = _agent_steps(r)
+    assert [s["step"] for s in trace] == [
+        "understand", "tools", "answer", "answer_validation", "evaluate", "accept"]
+    answer = _agent_step(r, "answer")
+    assert answer["ok"] is True
+    assert answer["detail"]["text"] == r["answer"]
+    assert answer["detail"]["chars"] == len(r["answer"])
+    tools = _agent_step(r, "tools")
+    assert tools["detail"]["status"] == "ANSWERED"
+    assert tools["detail"]["primary_dataset"]
+    assert tools["detail"]["observations"] >= 1
+    assert tools["detail"]["draft_answer"]
+    assert tools["detail"]["calculations"]
+    validation = _agent_step(r, "answer_validation")
+    assert validation["ok"] is True
+    assert validation["detail"]["valid"] is True
+    assert "issues" in validation["detail"]
+    evaluate = _agent_step(r, "evaluate")
+    assert evaluate["detail"]["overall_ok"] is True
+    assert evaluate["detail"]["numbers_ok"] is True
+    assert _agent_step(r, "accept")["detail"] == {"mode": "rewrite"}
+
+
+def test_custom_agent_trace_evaluator_rejection(session):
+    fake = FakeClient(evaluator_ok=False)
+    r = ask(session, Q, {"agent": True, "_agent_client": fake,
+                         "agent_engine": "custom"})
+    trace = _agent_steps(r)
+    steps = [s["step"] for s in trace]
+    assert "accept" not in steps
+    assert steps[-2:] == ["evaluate", "evaluate_fallback"]
+    answer = _agent_step(r, "answer")
+    assert "7.29%" in answer["detail"]["text"]
+    fallback = _agent_step(r, "evaluate_fallback")
+    assert "evaluator rejected" in fallback["detail"]
+
+
+def test_custom_agent_trace_validation_rejection(session):
+    fake = FakeClient(rewrite_text="Inflation was 99.99% in October 2026.")
+    r = ask(session, Q, {"agent": True, "_agent_client": fake,
+                         "agent_engine": "custom"})
+    trace = _agent_steps(r)
+    steps = [s["step"] for s in trace]
+    assert "accept" not in steps and "evaluate" not in steps
+    assert steps[-2:] == ["answer_validation", "evaluate_fallback"]
+    validation = _agent_step(r, "answer_validation")
+    assert validation["ok"] is False
+    assert validation["detail"]["valid"] is False
+    assert validation["detail"]["issues"]
+    assert "99.99" in _agent_step(r, "answer")["detail"]["text"]
+    assert "claim validation" in _agent_step(r, "evaluate_fallback")["detail"]
+
+
+def test_custom_agent_trace_answer_failure(session):
+    class FailAnswerClient(FakeClient):
+        def chat(self, messages, **kw):
+            system = messages[0].get("content", "") if messages else ""
+            if "answer-writing agent" in system:
+                self.calls.append(messages)
+                raise AgentUnavailable("answer outage")
+            return super().chat(messages, **kw)
+
+    r = ask(session, Q, {"agent": True, "_agent_client": FailAnswerClient(),
+                         "agent_engine": "custom"})
+    assert r["status"] == "ANSWERED"
+    trace = _agent_steps(r)
+    steps = [s["step"] for s in trace]
+    assert steps == ["understand", "tools", "answer"]
+    assert _agent_step(r, "answer")["ok"] is False
+    assert "answer outage" in _agent_step(r, "answer")["error"]
+
+
+def test_custom_agent_trace_non_answered_tools_only(session):
+    r = ask(session, "Tell me about the economy",
+            {"agent": True, "_agent_client": FakeClient(), "agent_engine": "custom"})
+    assert r["status"] == "CLARIFY"
+    trace = _agent_steps(r)
+    assert [s["step"] for s in trace] == ["understand", "tools"]
+    assert _agent_step(r, "tools")["detail"]["status"] == "CLARIFY"

@@ -157,16 +157,33 @@ class LangGraphAgentOrchestrator:
 
     def _n_tools(self, state: _State) -> dict:
         from thoth.layer3.answer import _deterministic_ask
+        trace = list(state.get("trace") or [])
+        t0 = time.time()
         draft = _deterministic_ask(self.session, state["question"], state.get("context"),
                                    parsed_override=state.get("parsed_override"))
-        return {"draft": draft}
+        bundle = draft.get("evidence_bundle") or {}
+        plan = draft.get("plan") or {}
+        trace.append({
+            "step": "tools",
+            "ok": draft.get("status") != "ERROR",
+            "ms": round((time.time() - t0) * 1000),
+            "detail": {
+                "status": draft.get("status"),
+                "primary_dataset": plan.get("primary_dataset"),
+                "observations": len(bundle.get("observations") or []),
+                "calculations": bundle.get("calculations") or [],
+                "draft_answer": draft.get("answer") or "",
+            },
+        })
+        return {"draft": draft, "trace": trace}
 
     def _n_answer(self, state: _State) -> dict:
         trace = list(state.get("trace") or [])
         t0 = time.time()
         try:
             text, messages = AnswerAgent(self.adapter).rewrite(state["question"], state["draft"])
-            trace.append({"step": "answer", "ok": True, "ms": round((time.time() - t0) * 1000)})
+            trace.append({"step": "answer", "ok": True, "ms": round((time.time() - t0) * 1000),
+                          "detail": {"text": text, "chars": len(text)}})
             return {"rewrite": (text, messages), "trace": trace}
         except Exception as e:
             trace.append({"step": "answer", "ok": False,
@@ -181,8 +198,9 @@ class LangGraphAgentOrchestrator:
         computed += [float(x) for x in re.findall(r"-?\d+\.\d{2}", state["draft"].get("answer") or "")]
         vals = validate_claims(text, bundle.get("graph_evidence") or [], computed)
         allowed = computed + _all_numbers(state["draft"].get("answer") or "")
+        issues = vals.get("issues") or []
         trace.append({"step": "answer_validation", "ok": bool(vals.get("valid")),
-                      "detail": vals.get("issues")})
+                      "detail": {"valid": bool(vals.get("valid")), "issues": issues}})
         return {"validation": vals, "trace": trace, "_computed": computed,
                 "_allowed_numbers": allowed}
 
@@ -201,9 +219,11 @@ class LangGraphAgentOrchestrator:
     def _n_accept(self, state: _State) -> dict:
         draft = dict(state["draft"])
         text, _m = state["rewrite"]
-        bundle = {**(draft.get("evidence_bundle") or {}), "agent_trace": state.get("trace") or [],
+        trace = list(state.get("trace") or [])
+        trace.append({"step": "accept", "ok": True, "detail": {"mode": "rewrite"}})
+        bundle = {**(draft.get("evidence_bundle") or {}), "agent_trace": trace,
                   "agent_evaluation": state.get("verdict")}
-        return {"final": {**draft, "answer": text, "evidence_bundle": bundle}}
+        return {"final": {**draft, "answer": text, "evidence_bundle": bundle}, "trace": trace}
 
     def _n_fallback(self, state: _State) -> dict:
         trace = list(state.get("trace") or [])
