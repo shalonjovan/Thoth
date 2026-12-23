@@ -6,7 +6,7 @@
 <title>Thoth — AI-First Statistical Intelligence</title>
 <meta name="description" content="Ask India's official statistics questions and get validated, traceable answers with evidence.">
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-<link rel="stylesheet" href="/static/app.css?v=9">
+<link rel="stylesheet" href="/static/app.css?v=10">
 </head>
 <body>
 <div class="app">
@@ -29,6 +29,10 @@
       <button data-tab="history">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 1.8"/></svg>
         <span>Question history</span>
+      </button>
+      <button data-tab="agents">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="2.4"/><circle cx="18.5" cy="6" r="2.4"/><circle cx="18.5" cy="18" r="2.4"/><path d="M7.8 11l8.5-4.1M7.8 13l8.5 4.1"/></svg>
+        <span>Agent workflow</span>
       </button>
       <button data-tab="ontology">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M8.2 6h7.6M7.2 8.1l3.6 7.8M16.8 8.1l-3.6 7.8"/></svg>
@@ -129,7 +133,10 @@
           <div class="answer-card">
             <div class="answer-head">
               <p class="card-eyebrow">Answer</p>
-              <span id="statusBadge" class="badge ANSWERED"></span>
+              <div class="answer-head-actions">
+                <button type="button" class="workflow-link hidden" id="answerWorkflowLink" data-workflow-run="">View agent workflow</button>
+                <span id="statusBadge" class="badge ANSWERED"></span>
+              </div>
             </div>
             <div id="answerText" class="answer-text"></div>
           </div>
@@ -212,6 +219,69 @@
         </div>
       </section>
 
+      <section id="tab-agents" class="hidden">
+        <div class="page-head">
+          <p class="eyebrow">Orchestration · visible work</p>
+          <h1>Agent workflow</h1>
+          <p class="lede">See every specialized agent and deterministic node, how they connect, which path a recorded question took, and the actual output each node produced. LLM agents only understand, rewrite and evaluate — deterministic tools supply every number.</p>
+        </div>
+
+        <div class="workflow-toolbar card">
+          <div class="workflow-toolbar-copy">
+            <p class="card-eyebrow">Recorded run</p>
+            <label class="visually-hidden" for="workflowRunSelect">Recorded question</label>
+            <select id="workflowRunSelect">
+              <option value="">Latest recorded question</option>
+            </select>
+          </div>
+          <div class="workflow-toolbar-actions">
+            <span id="workflowMeta" class="workflow-meta muted" role="status" aria-live="polite">Loading agent workflow…</span>
+            <button type="button" class="btn secondary" id="workflowRefreshBtn">
+              <span>Refresh</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4.5V11h-6.5"/></svg>
+            </button>
+          </div>
+          <p id="workflowQuestion" class="workflow-question muted"></p>
+        </div>
+
+        <section class="workflow-card card" aria-labelledby="agentWorkflowHeading">
+          <div class="workflow-card-head">
+            <div>
+              <p class="card-eyebrow">Layer 3 · agents &amp; tools</p>
+              <h2 id="agentWorkflowHeading">How this question was answered</h2>
+              <p class="workflow-lede">Recorded per-node outputs for the selected run. Select any node to inspect its actual output and connections.</p>
+            </div>
+            <div class="workflow-legend" aria-label="Diagram legend">
+              <span><span class="wf-legend-dot" data-kind="active"></span>Active path</span>
+              <span><span class="wf-legend-dot" data-kind="llm"></span>LLM agent</span>
+              <span><span class="wf-legend-dot" data-kind="skipped"></span>Skipped / inactive</span>
+            </div>
+          </div>
+          <p id="agentPathSummary" class="workflow-path-summary" aria-live="polite"></p>
+          <div class="workflow-canvas" id="agentDiagram" role="group" aria-label="Layer 3 agent and tool workflow"></div>
+        </section>
+
+        <section class="workflow-card card" aria-labelledby="semanticWorkflowHeading">
+          <div class="workflow-card-head">
+            <div>
+              <p class="card-eyebrow">Layer 2 · semantic pipeline</p>
+              <h2 id="semanticWorkflowHeading">Latest stored semantic pipeline</h2>
+              <p class="workflow-lede">Reflects the latest stored knowledge-graph build (ontology → causal screening → graph integration → semantic gates), independent of the selected question.</p>
+            </div>
+            <div class="workflow-legend" aria-label="Semantic diagram legend">
+              <span><span class="wf-legend-dot" data-kind="active"></span>Build path</span>
+              <span><span class="wf-legend-dot" data-kind="skipped"></span>Not run</span>
+            </div>
+          </div>
+          <p id="semanticPathSummary" class="workflow-path-summary" aria-live="polite"></p>
+          <div class="workflow-canvas" id="semanticDiagram" role="group" aria-label="Layer 2 semantic pipeline workflow"></div>
+        </section>
+
+        <section id="workflowInspector" class="workflow-inspector card">
+          <div class="workflow-placeholder"><p class="muted">Select a workflow node to inspect its recorded output and connections.</p></div>
+        </section>
+      </section>
+
       <section id="tab-ontology" class="hidden">
         <div class="page-head">
           <p class="eyebrow">Layer 2 · semantics</p>
@@ -262,5 +332,5 @@
     </footer>
   </div>
 </div>
-<script src="/static/app.js?v=13" defer></script>
+<script src="/static/app.js?v=14" defer></script>
 </body></html>

@@ -31,6 +31,8 @@ async function doAsk(yoy, acquire){
     document.getElementById('result').classList.remove('hidden');
     const badge=document.getElementById('statusBadge'); badge.className='badge ABSTAIN'; badge.textContent='ERROR';
     document.getElementById('answerText').textContent='Request failed: '+e.message+' — is the API reachable at '+location.origin+'?';
+    const wfLink=document.getElementById('answerWorkflowLink');
+    if(wfLink){wfLink.classList.add('hidden'); wfLink.dataset.workflowRun='';}
   }finally{
     setAsking(false);
   }
@@ -294,6 +296,11 @@ function renderAnswer(j){
   document.getElementById('answerText').innerHTML=answerHtml(j.answer||'(no answer text)');
   renderTrace(j.layer_trace);
   renderLedgerIn(document.getElementById('result'), ledgerParts(j));
+  const wfLink=document.getElementById('answerWorkflowLink');
+  if(wfLink){
+    if(j.question_id){wfLink.dataset.workflowRun=j.question_id; wfLink.classList.remove('hidden');}
+    else{wfLink.dataset.workflowRun=''; wfLink.classList.add('hidden');}
+  }
   const res=document.getElementById('result');
   if(res)res.scrollIntoView({behavior:'smooth',block:'start'});
 }
@@ -340,7 +347,11 @@ function renderHistoryDetail(record){
   const traceHtml=traceStepsHtml(record.layer_trace);
   detail.innerHTML=
     '<div class="history-record-head card">'+
-      '<div class="history-record-top"><p class="card-eyebrow">Recorded question</p>'+historyStatusBadge(status)+'</div>'+
+      '<div class="history-record-top"><p class="card-eyebrow">Recorded question</p>'+
+        '<div class="answer-head-actions">'+historyStatusBadge(status)+
+          '<button type="button" class="workflow-link" data-workflow-run="'+esc(record.run_id||record.question_id||'')+'">View agent workflow</button>'+
+        '</div>'+
+      '</div>'+
       '<h2 class="history-record-question">'+esc(record.question||'')+'</h2>'+
       '<dl class="history-meta-list">'+
         '<div><dt>Asked</dt><dd><time datetime="'+esc(record.created_at||'')+'">'+esc(formatHistoryTime(record.created_at))+'</time></dd></div>'+
@@ -453,11 +464,419 @@ document.addEventListener('click',event=>{
   const item=event.target.closest('#historyList .history-item');
   if(item)openHistoryRun(item.dataset.runId);
 });
+/* ---------- agent workflow visibility ---------- */
+let workflowState={topology:null,workflows:{layer3:null,layer2:null},diagrams:{},selected:{kind:null,nodeId:null}};
+let workflowRequestSeq=0, workflowPendingRunId=null;
+const WF_KIND_LABEL={agent:'LLM agent',tool:'deterministic tool',gate:'gate',fallback:'fallback',
+  component:'deterministic component'};
+const WF_STATUS_LABEL={ok:'ok',warn:'warn',error:'error',skipped:'skipped'};
+function wfTopology(kind){
+  return workflowState.topology&&workflowState.topology[kind]
+    ? workflowState.topology[kind] : {nodes:[],edges:[]};
+}
+function wfWorkflow(kind){return workflowState.workflows[kind]||null;}
+function wfNodeStatusLabel(status){return WF_STATUS_LABEL[status]||String(status||'skipped');}
+function populateWorkflowRuns(rows, selectedRunId, currentRun){
+  const sel=document.getElementById('workflowRunSelect');
+  if(!sel)return;
+  const wanted=selectedRunId||'';
+  const opts=['<option value="">Latest recorded question</option>'];
+  const seen=new Set();
+  const add=(row)=>{
+    if(!row||!row.run_id||seen.has(row.run_id))return;
+    seen.add(row.run_id);
+    const q=String(row.question||'(no question text)');
+    const short=q.length>78?q.slice(0,75)+'…':q;
+    opts.push('<option value="'+esc(row.run_id)+'">'+
+      esc(short+' — '+(row.status||'UNKNOWN')+' · '+formatHistoryTime(row.created_at))+'</option>');
+  };
+  (Array.isArray(rows)?rows:[]).forEach(add);
+  if(wanted&&!seen.has(wanted)&&currentRun)add(currentRun);
+  sel.innerHTML=opts.join('');
+  sel.value=(wanted&&seen.has(wanted))?wanted:'';
+}
+function renderWorkflowDiagram(kind, topologyPart, workflow){
+  const host=document.getElementById(kind==='layer3'?'agentDiagram':'semanticDiagram');
+  if(!host)return;
+  topologyPart=topologyPart||{nodes:[],edges:[]};
+  workflowState.diagrams[kind]={topology:topologyPart,workflow:workflow||null};
+  host.dataset.kind=kind;
+  host.innerHTML='';
+  if(!workflow){
+    host.classList.add('is-empty');
+    const msg=kind==='layer3'
+      ? 'No recorded question to display yet. Ask Thoth a question and its agent/tool path and per-node outputs will appear here.'
+      : 'Semantic pipeline state is unavailable right now.';
+    host.innerHTML='<div class="workflow-empty"><p class="muted">'+esc(msg)+'</p></div>';
+    return;
+  }
+  host.classList.remove('is-empty');
+  const path=Array.isArray(workflow.path)?workflow.path:[];
+  const taken=new Set((Array.isArray(workflow.edges_taken)?workflow.edges_taken:[])
+    .filter(pair=>Array.isArray(pair)&&pair.length>=2)
+    .map(pair=>String(pair[0])+'→'+String(pair[1])));
+  const wfNodes=(workflow.nodes&&typeof workflow.nodes==='object')?workflow.nodes:{};
+
+  const edgeSvg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  edgeSvg.setAttribute('class','wf-edges');
+  edgeSvg.setAttribute('aria-hidden','true');
+  edgeSvg.setAttribute('focusable','false');
+  host.appendChild(edgeSvg);
+
+  (topologyPart.nodes||[]).forEach(def=>{
+    const n=wfNodes[def.id]||{status:'skipped',ran:false,summary:'Not recorded for this run.',output:{}};
+    const status=wfNodeStatusLabel(n.status);
+    const onPath=path.includes(def.id);
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='wf-node'+(onPath?' on-path':'')+(n.ran?' ran':' is-skipped');
+    btn.dataset.nodeId=def.id;
+    btn.dataset.status=status;
+    btn.dataset.llm=def.llm?'true':'false';
+    btn.setAttribute('aria-pressed',workflowState.selected.kind===kind&&workflowState.selected.nodeId===def.id?'true':'false');
+    btn.setAttribute('title',(def.role||'')+(n.summary?' — '+n.summary:''));
+    const duration=(typeof n.duration_ms==='number')?formatHistoryDuration(n.duration_ms):'';
+    btn.innerHTML=
+      '<span class="wf-node-top">'+
+        '<span class="wf-node-dot" aria-hidden="true"></span>'+
+        '<span class="wf-node-status">'+esc(status)+'</span>'+
+        (def.llm?'<span class="wf-node-llm">LLM</span>':'')+
+      '</span>'+
+      '<span class="wf-node-label">'+esc(def.label||def.id)+'</span>'+
+      '<span class="wf-node-summary">'+esc(n.summary||(n.ran?'Ran':'Skipped'))+'</span>'+
+      (duration?'<span class="wf-node-duration">'+esc(duration)+'</span>':'');
+    host.appendChild(btn);
+  });
+
+  // Keep an edge key list for the SVG draw pass.
+  host._wfEdges=(topologyPart.edges||[]).map(e=>({
+    source:e.source,target:e.target,label:e.label||'',
+    active:taken.has(String(e.source)+'→'+String(e.target))
+  }));
+  requestAnimationFrame(()=>drawWorkflowEdges(kind));
+}
+function drawWorkflowEdges(kind){
+  const host=document.getElementById(kind==='layer3'?'agentDiagram':'semanticDiagram');
+  if(!host)return;
+  const svg=host.querySelector('svg.wf-edges');
+  if(!svg)return;
+  const hostRect=host.getBoundingClientRect();
+  if(hostRect.width<2||hostRect.height<2)return;
+  const w=hostRect.width, h=hostRect.height;
+  svg.setAttribute('viewBox','0 0 '+w+' '+h);
+  svg.setAttribute('width',String(w));
+  svg.setAttribute('height',String(h));
+  const nodes={};
+  const nodeEls=Array.from(host.querySelectorAll('.wf-node'));
+  nodeEls.forEach((el,index)=>{
+    const r=el.getBoundingClientRect();
+    nodes[el.dataset.nodeId]={
+      el,index,
+      x:r.left-hostRect.left,y:r.top-hostRect.top,w:r.width,h:r.height,
+      cx:r.left-hostRect.left+r.width/2,cy:r.top-hostRect.top+r.height/2
+    };
+  });
+  const topo=wfTopology(kind).nodes||[];
+  const orderIds=topo.map(n=>n.id);
+  const stacked=(()=>{
+    const a=nodes[orderIds[0]],b=nodes[orderIds[1]];
+    return !!(a&&b&&(b.y-a.y)>24&&Math.abs(b.cx-a.cx)<Math.max(60,a.w*0.6));
+  })();
+  const activeColor='#166350', idleColor='#c9c0aa';
+  const markerId='wf-arrow-'+kind;
+  let html='<defs>'+
+    '<marker id="'+markerId+'-active" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="8.5" markerHeight="8.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10 Z" fill="'+activeColor+'"/></marker>'+
+    '<marker id="'+markerId+'-idle" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10 Z" fill="'+idleColor+'"/></marker>'+
+    '</defs>';
+  (host._wfEdges||[]).forEach(edge=>{
+    const a=nodes[edge.source],b=nodes[edge.target];
+    if(!a||!b)return;
+    let d,labelX,labelY;
+    const idxA=orderIds.indexOf(edge.source), idxB=orderIds.indexOf(edge.target);
+    if(stacked){
+      const skip=Math.abs(idxB-idxA)>1;
+      if(skip&&idxB>idxA){
+        const gx=w-7;
+        const x1=a.x+a.w, y1=a.cy, x2=b.x+b.w, y2=b.cy;
+        d='M '+x1.toFixed(1)+' '+y1.toFixed(1)+' C '+gx.toFixed(1)+' '+y1.toFixed(1)+', '+gx.toFixed(1)+' '+y2.toFixed(1)+', '+x2.toFixed(1)+' '+y2.toFixed(1);
+        labelX=gx-4; labelY=(y1+y2)/2;
+      }else{
+        const x1=a.cx,y1=a.y+a.h,x2=b.cx,y2=b.y;
+        const dy=Math.max(18,(y2-y1)*0.5);
+        d='M '+x1.toFixed(1)+' '+y1.toFixed(1)+' C '+x1.toFixed(1)+' '+(y1+dy).toFixed(1)+', '+x2.toFixed(1)+' '+(y2-dy).toFixed(1)+', '+x2.toFixed(1)+' '+y2.toFixed(1);
+        labelX=(x1+x2)/2; labelY=(y1+y2)/2;
+      }
+    }else{
+      const dy=b.cy-a.cy;
+      if(Math.abs(dy)>25){
+        // Drop to a lower row (e.g. evaluate/tools → fallback): bottom to top.
+        const x1=a.cx,y1=a.y+a.h,x2=b.cx,y2=b.y;
+        const c=Math.max(26,Math.abs(y2-y1)*0.5);
+        d='M '+x1.toFixed(1)+' '+y1.toFixed(1)+' C '+x1.toFixed(1)+' '+(y1+c).toFixed(1)+', '+x2.toFixed(1)+' '+(y2-c).toFixed(1)+', '+x2.toFixed(1)+' '+y2.toFixed(1);
+        labelX=(x1+x2)/2; labelY=(y1+y2)/2;
+      }else{
+        const x1=a.x+a.w,y1=a.cy,x2=b.x,y2=b.cy;
+        const dx=Math.max(16,(x2-x1)*0.45);
+        d='M '+x1.toFixed(1)+' '+y1.toFixed(1)+' C '+(x1+dx).toFixed(1)+' '+y1.toFixed(1)+', '+(x2-dx).toFixed(1)+' '+y2.toFixed(1)+', '+x2.toFixed(1)+' '+y2.toFixed(1);
+        labelX=(x1+x2)/2; labelY=(y1+y2)/2;
+      }
+    }
+    const cls='wf-edge'+(edge.active?' active':'');
+    const marker='url(#'+markerId+(edge.active?'-active':'-idle')+')';
+    html+='<path class="'+cls+'" d="'+d+'" marker-end="'+marker+'" data-source="'+esc(edge.source)+'" data-target="'+esc(edge.target)+'"><title>'+esc((edge.source)+' → '+(edge.target)+(edge.label?' · '+edge.label:''))+'</title></path>';
+    if(edge.active){
+      let lx=Math.min(Math.max(labelX,26),w-26);
+      let ly=Math.min(Math.max(labelY,12),h-10);
+      const anchor=(stacked&&Math.abs(idxB-idxA)>1)?'end':'middle';
+      html+='<text class="wf-edge-label" x="'+lx.toFixed(1)+'" y="'+ly.toFixed(1)+'" text-anchor="'+anchor+'">'+esc(edge.label||'')+'</text>';
+    }
+  });
+  svg.innerHTML=html;
+}
+function defaultNodeId(kind,workflow){
+  const topo=wfTopology(kind);
+  const ids=new Set((topo.nodes||[]).map(n=>n.id));
+  const path=workflow&&Array.isArray(workflow.path)?workflow.path:[];
+  if(path.length){
+    const last=path[path.length-1];
+    if(ids.has(last))return last;
+  }
+  const preferred=kind==='layer3'?['fallback','accept','tools']:['semantic_validate','graph','ontology'];
+  for(const id of preferred)if(ids.has(id))return id;
+  return topo.nodes&&topo.nodes.length?topo.nodes[0].id:null;
+}
+function selectWorkflowNode(kind,nodeId){
+  if(!nodeId)return;
+  workflowState.selected={kind,nodeId};
+  document.querySelectorAll('.workflow-canvas .wf-node').forEach(btn=>{
+    const host=btn.closest('.workflow-canvas');
+    const btnKind=host&&host.id==='agentDiagram'?'layer3':'layer2';
+    const on=btnKind===kind&&btn.dataset.nodeId===nodeId;
+    btn.classList.toggle('selected',on);
+    btn.setAttribute('aria-pressed',on?'true':'false');
+  });
+  renderWorkflowInspector(kind,nodeId);
+}
+function renderWorkflowInspector(kind,nodeId){
+  const inspector=document.getElementById('workflowInspector');
+  if(!inspector)return;
+  const topo=wfTopology(kind);
+  const workflow=wfWorkflow(kind);
+  const def=(topo.nodes||[]).find(n=>n.id===nodeId);
+  if(!def){
+    inspector.innerHTML='<div class="workflow-placeholder"><p class="muted">Select a workflow node to inspect its recorded output and connections.</p></div>';
+    return;
+  }
+  const n=(workflow&&workflow.nodes&&workflow.nodes[nodeId])||{status:'skipped',ran:false,duration_ms:null,summary:'Not recorded for this run.',output:{}};
+  const status=wfNodeStatusLabel(n.status);
+  const path=workflow&&Array.isArray(workflow.path)?workflow.path:[];
+  const onPath=path.includes(nodeId);
+  const incoming=(topo.edges||[]).filter(e=>e.target===nodeId);
+  const outgoing=(topo.edges||[]).filter(e=>e.source===nodeId);
+  const nodeLabel=id=>{
+    const found=(topo.nodes||[]).find(item=>item.id===id);
+    return found?found.label:id;
+  };
+  const connectionList=edges=>edges.length
+    ? '<ul>'+edges.map(e=>'<li><strong>'+esc(nodeLabel(e.source))+'</strong> → <strong>'+esc(nodeLabel(e.target))+'</strong>'+
+        (e.label?' <span class="muted">('+esc(e.label)+')</span>':'')+'</li>').join('')+'</ul>'
+    : '<p class="muted">None</p>';
+  const output=n.output&&typeof n.output==='object'?n.output:{};
+  let jsonText='{}';
+  try{jsonText=JSON.stringify(output,null,2)||'{}';}catch(e){jsonText=String(output);}
+  const readable=[];
+  if(typeof output.final_answer==='string'&&output.final_answer.trim())readable.push(['Final answer',output.final_answer]);
+  if(typeof output.draft_answer==='string'&&output.draft_answer.trim())readable.push(['Deterministic draft answer',output.draft_answer]);
+  if(typeof output.text==='string'&&output.text.trim())readable.push(['Rewrite produced',output.text]);
+  const kindText=def.llm?'LLM agent':(WF_KIND_LABEL[def.kind]||def.kind||'node');
+  const layerText=kind==='layer3'?'Layer 3 · question workflow':'Layer 2 · semantic pipeline';
+  const duration=(typeof n.duration_ms==='number')?formatHistoryDuration(n.duration_ms):'—';
+  inspector.innerHTML=
+    '<div class="wf-inspector-head">'+
+      '<div>'+
+        '<p class="card-eyebrow">Node output · '+esc(layerText)+'</p>'+
+        '<h2>'+esc(def.label||def.id)+'</h2>'+
+        '<p class="wf-inspector-role">'+esc(def.role||'')+'</p>'+
+      '</div>'+
+      '<div class="wf-inspector-badges">'+
+        '<span class="wf-status wf-status-'+esc(status)+'">'+esc(status)+'</span>'+
+        '<span class="wf-kind-badge'+(def.llm?' is-llm':'')+'">'+esc(kindText)+'</span>'+
+      '</div>'+
+    '</div>'+
+    '<p class="wf-inspector-summary">'+esc(n.summary||(n.ran?'Ran':'Skipped'))+'</p>'+
+    '<dl class="wf-inspector-meta">'+
+      '<div><dt>Ran</dt><dd>'+(n.ran?'Yes':'No')+'</dd></div>'+
+      '<div><dt>Duration</dt><dd>'+esc(duration)+'</dd></div>'+
+      '<div><dt>On taken path</dt><dd>'+(onPath?'Yes':'No')+'</dd></div>'+
+      '<div><dt>Node ID</dt><dd><code>'+esc(def.id)+'</code></dd></div>'+
+    '</dl>'+
+    (readable.length?'<div class="wf-readable">'+readable.map(([label,text])=>
+      '<div><p class="card-eyebrow">'+esc(label)+'</p><p class="wf-answer-preview">'+answerHtml(text)+'</p></div>').join('')+'</div>':'')+
+    '<div class="wf-output-block">'+
+      '<h3 class="wf-inspector-subhead">Recorded output</h3>'+
+      '<pre class="wf-output" tabindex="0">'+esc(jsonText)+'</pre>'+
+    '</div>'+
+    '<div class="wf-connections">'+
+      '<div><h3 class="wf-inspector-subhead">Incoming</h3>'+connectionList(incoming)+'</div>'+
+      '<div><h3 class="wf-inspector-subhead">Outgoing</h3>'+connectionList(outgoing)+'</div>'+
+    '</div>';
+}
+async function loadAgentWorkflow(runId){
+  const meta=document.getElementById('workflowMeta');
+  const questionEl=document.getElementById('workflowQuestion');
+  const tab=document.getElementById('tab-agents');
+  const seq=++workflowRequestSeq;
+  const requested=runId||'';
+  if(meta)meta.textContent='Loading agent workflow…';
+  if(questionEl)questionEl.textContent='';
+  if(tab)tab.setAttribute('aria-busy','true');
+  const wfUrl='/agent-workflow'+(requested?'?run_id='+encodeURIComponent(requested):'');
+  try{
+    const [qResp,wfResp]=await Promise.all([
+      fetch('/questions?limit=20').catch(()=>null),
+      fetch(wfUrl)
+    ]);
+    let questionRows=[];
+    if(qResp&&qResp.ok){
+      const qj=await qResp.json().catch(()=>({}));
+      questionRows=Array.isArray(qj.questions)?qj.questions:[];
+    }
+    const j=await wfResp.json().catch(()=>({}));
+    if(seq!==workflowRequestSeq)return;
+    if(!wfResp.ok)throw new Error(j.error||(wfResp.status===401?'Authentication required':('HTTP '+wfResp.status)));
+    workflowState.topology=j.topology||null;
+    workflowState.workflows={layer3:j.run||null,layer2:j.semantic||null};
+    const run=j.run||null;
+    populateWorkflowRuns(questionRows,requested,run);
+    const qsel=document.getElementById('workflowRunSelect');
+    if(qsel&&requested&&run&&run.run_id)qsel.value=requested;
+    if(meta){
+      meta.textContent=run
+        ? (run.status||'UNKNOWN')+' · '+(run.engine||'deterministic')+' · '+
+          ((run.path&&run.path.length)||0)+' nodes · '+formatHistoryDuration(run.duration_ms)+
+          ' · '+formatHistoryTime(run.created_at)
+        : 'No recorded question yet · showing latest semantic pipeline';
+    }
+    if(questionEl){
+      questionEl.textContent=run
+        ? (run.question||'')+'  ·  run '+String(run.run_id||'')
+        : '';
+    }
+    renderWorkflowDiagram('layer3',wfTopology('layer3'),run);
+    renderWorkflowDiagram('layer2',wfTopology('layer2'),j.semantic||null);
+    const agentSummary=document.getElementById('agentPathSummary');
+    if(agentSummary){
+      if(run&&Array.isArray(run.path)&&run.path.length){
+        const labels=run.path.map(id=>{
+          const def=(wfTopology('layer3').nodes||[]).find(n=>n.id===id);
+          return def?def.label:id;
+        });
+        agentSummary.textContent='Path taken: '+labels.join(' → ');
+      }else{
+        agentSummary.textContent=run?'No agent path recorded for this run.':'No recorded question selected.';
+      }
+    }
+    const semantic=document.getElementById('semanticPathSummary');
+    if(semantic){
+      const sem=j.semantic||{};
+      if(Array.isArray(sem.path)&&sem.path.length){
+        const labels=sem.path.map(id=>{
+          const def=(wfTopology('layer2').nodes||[]).find(n=>n.id===id);
+          return def?def.label:id;
+        });
+        semantic.textContent='Build path: '+labels.join(' → ')+' · status: '+(sem.status||'unknown');
+      }else{
+        semantic.textContent=sem.status==='not_run'
+          ? 'Not run — no knowledge graph has been built yet.'
+          : 'No semantic pipeline path recorded.';
+      }
+    }
+    workflowState.selected={kind:null,nodeId:null};
+    const firstKind=run?'layer3':'layer2';
+    const firstId=defaultNodeId(firstKind,wfWorkflow(firstKind));
+    if(firstId)selectWorkflowNode(firstKind,firstId);
+    else{
+      const inspector=document.getElementById('workflowInspector');
+      if(inspector)inspector.innerHTML='<div class="workflow-placeholder"><p class="muted">Select a workflow node to inspect its recorded output and connections.</p></div>';
+    }
+    requestAnimationFrame(()=>{drawWorkflowEdges('layer3');drawWorkflowEdges('layer2');});
+  }catch(e){
+    if(seq!==workflowRequestSeq)return;
+    if(meta)meta.textContent='Could not load agent workflow';
+    const msg=e.message||String(e);
+    ['agentDiagram','semanticDiagram'].forEach(id=>{
+      const host=document.getElementById(id);
+      if(!host)return;
+      host.dataset.kind='';
+      host.classList.add('is-empty');
+      host.innerHTML='<div class="workflow-empty" role="alert"><p class="muted">Could not load workflow: '+esc(msg)+'</p></div>';
+    });
+    const inspector=document.getElementById('workflowInspector');
+    if(inspector)inspector.innerHTML='<div class="workflow-placeholder" role="alert"><p class="muted">Could not load workflow: '+esc(msg)+'</p></div>';
+  }finally{
+    if(seq===workflowRequestSeq&&tab)tab.setAttribute('aria-busy','false');
+  }
+}
+function openWorkflowRun(runId){
+  if(!runId)return;
+  const tabBtn=document.querySelector('nav button[data-tab="agents"]');
+  const onAgents=tabBtn&&tabBtn.classList.contains('active');
+  if(!onAgents){
+    workflowPendingRunId=runId;
+    if(tabBtn)tabBtn.click();
+  }else{
+    const sel=document.getElementById('workflowRunSelect');
+    if(sel)sel.value=runId;
+    loadAgentWorkflow(runId);
+  }
+}
+document.getElementById('workflowRefreshBtn')?.addEventListener('click',()=>{
+  const sel=document.getElementById('workflowRunSelect');
+  loadAgentWorkflow(sel?sel.value:'');
+});
+document.getElementById('workflowRunSelect')?.addEventListener('change',event=>{
+  loadAgentWorkflow(event.target.value||'');
+});
+document.addEventListener('click',event=>{
+  const wfNode=event.target.closest('.workflow-canvas .wf-node');
+  if(wfNode){
+    const host=wfNode.closest('.workflow-canvas');
+    selectWorkflowNode(host&&host.id==='agentDiagram'?'layer3':'layer2',wfNode.dataset.nodeId);
+    return;
+  }
+  const wfLink=event.target.closest('[data-workflow-run]');
+  if(wfLink){
+    event.preventDefault();
+    openWorkflowRun(wfLink.dataset.workflowRun);
+  }
+});
+let workflowResizeRaf=0;
+function scheduleWorkflowEdgeDraw(){
+  if(workflowResizeRaf)return;
+  workflowResizeRaf=requestAnimationFrame(()=>{
+    workflowResizeRaf=0;
+    drawWorkflowEdges('layer3');
+    drawWorkflowEdges('layer2');
+  });
+}
+window.addEventListener('resize',scheduleWorkflowEdgeDraw);
+if(window.ResizeObserver){
+  const ro=new ResizeObserver(scheduleWorkflowEdgeDraw);
+  ['agentDiagram','semanticDiagram'].forEach(id=>{
+    const el=document.getElementById(id);
+    if(el)ro.observe(el);
+  });
+}
 /* ---------- tabs ---------- */
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active')); b.classList.add('active');
-  ['ask','history','ontology','causal','unified','catalogue'].forEach(t=>document.getElementById('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab));
+  ['ask','history','agents','ontology','causal','unified','catalogue'].forEach(t=>document.getElementById('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab));
   if(b.dataset.tab==='history')loadHistory();
+  if(b.dataset.tab==='agents'){
+    const pending=workflowPendingRunId; workflowPendingRunId=null;
+    const sel=document.getElementById('workflowRunSelect');
+    loadAgentWorkflow(pending||(sel?sel.value:''));
+  }
   if(b.dataset.tab==='catalogue')loadCatalogue();
   if(['ontology','causal','unified'].includes(b.dataset.tab))loadGraph(b.dataset.tab);
 });
@@ -848,12 +1267,12 @@ function renderGraph(kind,j){
   }).catch(()=>{});
 })();
 
-/* deep-link: #ontology / #causal / #unified / #catalogue / #history / #ask opens that tab; /history opens history */
+/* deep-link: #ontology / #causal / #unified / #catalogue / #history / #agents / #ask opens that tab; /history and /agents open their pages */
 (function(){
   const path=location.pathname.replace(/\/+$/,'')||'/';
   const tab=(location.hash||'').slice(1);
-  const initial=path==='/history'?'history':tab;
-  if(['ontology','causal','unified','catalogue','history','ask'].includes(initial)){
+  const initial=path==='/history'?'history':path==='/agents'?'agents':tab;
+  if(['ontology','causal','unified','catalogue','history','agents','ask'].includes(initial)){
     const btn=document.querySelector('nav button[data-tab="'+initial+'"]');
     if(btn)btn.click();
   }
