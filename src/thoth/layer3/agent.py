@@ -23,19 +23,33 @@ Every step degrades to the deterministic draft on failure.
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 
 from sqlalchemy.orm import Session
 
-from thoth.layer1.catalogue import catalogue as catalogue_fn
+from thoth.layer1.catalogue import catalogue as catalogue_fn, category_hierarchy
 from thoth.layer3.agent_client import AgentUnavailable, SandbaseClient
+from thoth.layer3.query_normalize import (
+    MONTH_NAMES, NUMBER_TOKEN_RE, normalize_question, parse_number,
+)
 from thoth.layer3.understanding import ParsedQuery, parse_question
 from thoth.layer3.validation import validate_claims
 
 ALLOWED_INTENTS = {"LOOKUP", "COMPARISON", "TREND", "EXPLANATION", "CAUSAL_ANALYSIS",
                    "PREDICTION", "METHODOLOGY", "DATA_QUALITY", "AVAILABILITY", "HIERARCHY"}
+ALLOWED_ANALYSES = {
+    "core_inflation", "top_n_ranking", "benchmark_exceedance", "sector_spread",
+    "monthly_listing", "leaf_item_threshold", "distinct_subclass_counts",
+    "trend_external_context", "quarterly_comparison_imputation",
+}
+ALLOWED_LEVEL_FILTERS = {"aggregate", "division", "group", "class", "sub_class", "item"}
 _PERIOD_RE = re.compile(r"^\d{4}-\d{2}$")
+_RELATIVE_RE = re.compile(
+    r"^(?:latest:[1-9]\d{0,2}|month:(?:1[0-2]|[1-9])|"
+    r"months:(?:1[0-2]|[1-9])-(?:1[0-2]|[1-9])|"
+    r"quarter:[1-4](?:-[1-4])?|ytd|prev-year)$")
 
 
 def _extract_json(text: str) -> dict | None:
@@ -51,6 +65,53 @@ def _extract_json(text: str) -> dict | None:
         return None
 
 
+_MONTH_LOWER = [m.lower() for m in MONTH_NAMES]
+
+
+def _period_mentioned(sv: str, ql: str, nq: str, context: dict | None) -> bool:
+    """True only when the normalized question/context actually mentions that
+    exact year-month, not merely the same year (prevents silently swapping in
+    an unmentioned month)."""
+    if sv in ql or sv in nq:
+        return True
+    ctx = context or {}
+    for key in ("period_code", "period_start", "period_end"):
+        if ctx.get(key) == sv:
+            return True
+    year, _, month_s = sv.partition("-")
+    try:
+        month = int(month_s)
+    except ValueError:
+        return False
+    if not (1 <= month <= 12) or not re.search(rf"\b{re.escape(year)}\b", nq):
+        return False
+    return bool(re.search(rf"\b{_MONTH_LOWER[month - 1]}\b", nq))
+
+
+def _relative_mentioned(sv: str, nq: str) -> bool:
+    kind, _, arg = sv.partition(":")
+    if kind in ("month", "months"):
+        try:
+            nums = [int(x) for x in arg.split("-")]
+        except ValueError:
+            return False
+        if not nums or any(not (1 <= n <= 12) for n in nums):
+            return False
+        return all(re.search(rf"\b{_MONTH_LOWER[n - 1]}\b", nq) for n in nums)
+    if kind == "quarter":
+        return bool(re.search(r"\bq[1-4]\b|\b(?:first|1st|second|2nd|third|3rd|fourth|4th)\s+quarters?\b", nq))
+    if kind == "latest":
+        return bool(re.search(
+            rf"\b(?:last|past|previous|preceding|recent)\s+(?:a\s+)?"
+            rf"(?:{NUMBER_TOKEN_RE})(?:\s+of)?\s+months?\b", nq)
+            or re.search(r"\b(?:last|past|previous|recent)\s+months?\b", nq))
+    if kind == "ytd":
+        return bool(re.search(r"\b(?:ytd|year[\s-]*to[\s-]*date)\b", nq))
+    if kind == "prev-year":
+        return bool(re.search(r"\b(?:last|previous|prior)\s+year\b", nq))
+    return False
+
+
 class UnderstandAgent:
     name = "understand"
 
@@ -61,19 +122,41 @@ class UnderstandAgent:
         deterministic = parse_question(question, context)
         cat = catalogue_fn(session)
         geos = sorted({g for c in cat for g in (c.get("geographies") or [])})
+        geo_set = set(geos)
+        geo_names = {g.replace("_", " ").title().lower(): g for g in geos}
+        geo_names.setdefault("all india", "ALL_INDIA")
         indicators = sorted({i for c in cat for i in (c.get("indicators") or [])})
+        ind_set = set(indicators)
+        hierarchy = category_hierarchy(session)
+        code_to_name = {n["code"]: n["name"] for n in hierarchy if n.get("code")}
+        name_to_code = {str(n["name"]).strip().lower(): n["code"]
+                        for n in hierarchy if n.get("code") and n.get("name")}
+        cat_summary = "; ".join(f"{code}={name}"
+                                for code, name in sorted(code_to_name.items()))
         system = (
             "You are the query-understanding agent of a statistical intelligence system. "
             "Parse the user's question into structured JSON ONLY (no prose). Fields: "
             "intent (one of LOOKUP, COMPARISON, TREND, EXPLANATION, CAUSAL_ANALYSIS, "
             "PREDICTION, METHODOLOGY, DATA_QUALITY, AVAILABILITY, HIERARCHY), "
+            "analysis (one of " + ", ".join(sorted(ALLOWED_ANALYSES)) + " or null), "
             "geography_code (one of the catalogue geographies or ALL_INDIA), "
+            "geography_codes (list of catalogue geography codes), "
+            "comparison_geography (catalogue geography code or null), "
             "sector (Rural|Urban|Combined), period_code (YYYY-MM or null), "
-            "period_start, period_end (YYYY-MM or null), measurement "
-            "(INDEX|YOY_INFLATION|MOM_CHANGE or null), wants_absolute_price (bool: "
-            "true only if the user asks for a price in rupees/currency, not a percentage change). "
+            "period_start, period_end (YYYY-MM or null), "
+            "relative_period (latest:N|month:M|months:A-B|quarter:N|quarter:A-B|ytd|prev-year or null), "
+            "measurement (INDEX|YOY_INFLATION|MOM_CHANGE or null), "
+            "indicator (one of the catalogue indicators or null), "
+            "category_code, category_name, category_codes (loaded hierarchy code/name/list), "
+            "top_n (integer or null), threshold (number or null), "
+            "level_filter (one of aggregate, division, group, class, sub_class, item or null), "
+            "wants_absolute_price (bool: true only if the user asks for a price in "
+            "rupees/currency, not a percentage change), "
+            "clarification_needed (list of concise clarification questions; empty if unambiguous). "
             f"Catalogue geographies: {geos}. Catalogue indicators: {indicators}. "
-            "Use only periods/geographies actually mentioned in the question.")
+            f"Loaded hierarchy categories: {cat_summary}. "
+            "Use only periods/geographies/categories/analyses actually mentioned or clearly "
+            "supported by the question.")
         msg = self.client.chat([
             {"role": "system", "content": system},
             {"role": "user", "content": question},
@@ -82,41 +165,283 @@ class UnderstandAgent:
         if data is None:
             raise AgentUnavailable("understand: response was not JSON")
         merged = deterministic.model_copy(deep=True)
-        notes = []
+        notes: list[str] = []
         ql = question.lower()
+        nq = normalize_question(question).lower()
+
+        def resolve_geo(token) -> str | None:
+            if token is None:
+                return None
+            s = str(token).strip()
+            if not s:
+                return None
+            if s in geo_set:
+                return s
+            if s.upper() in geo_set:
+                return s.upper()
+            return geo_names.get(s.lower())
+
+        def geo_display(code: str) -> str:
+            return "All India" if code == "ALL_INDIA" else code.replace("_", " ").title()
+
+        def resolve_category(token) -> str | None:
+            if token is None:
+                return None
+            s = str(token).strip()
+            if not s:
+                return None
+            if s in code_to_name:
+                return s
+            if s.upper() in code_to_name:
+                return s.upper()
+            return name_to_code.get(s.lower())
+
         intent = str(data.get("intent") or "").upper()
         if intent in ALLOWED_INTENTS:
             merged.intent = intent
-        geo = str(data.get("geography_code") or "")
-        if geo in geos:
-            merged.geography_code = geo
-            merged.geography_name = geo.replace("_", " ").title()
-        elif geo and geo != deterministic.geography_code:
-            notes.append(f"geography {geo} rejected (not in catalogue)")
+        elif data.get("intent") not in (None, ""):
+            notes.append(f"intent {data.get('intent')} rejected (unsupported)")
+
+        # analysis routing (validated whitelist; deterministic analysis ownership
+        # is enforced at the end of parse)
+        analysis_val = data.get("analysis")
+        if analysis_val not in (None, ""):
+            av = str(analysis_val).strip()
+            if av in ALLOWED_ANALYSES:
+                merged.analysis = av
+            else:
+                notes.append(f"analysis {analysis_val} rejected (not supported)")
+
+        # geographies (single, comparison, and multi-geography lists)
+        geo_accepted = None
+        geo_val = data.get("geography_code")
+        if geo_val not in (None, ""):
+            code = resolve_geo(geo_val)
+            if code:
+                merged.geography_code = code
+                merged.geography_name = geo_display(code)
+                geo_accepted = code
+            else:
+                notes.append(f"geography_code {geo_val} rejected (not in catalogue)")
+        raw_geos = data.get("geography_codes")
+        if isinstance(raw_geos, list):
+            valid_geos: list[str] = []
+            for item in raw_geos:
+                code = resolve_geo(item)
+                if code:
+                    if code not in valid_geos:
+                        valid_geos.append(code)
+                else:
+                    notes.append(f"geography_codes entry {item} rejected (not in catalogue)")
+            if valid_geos:
+                if geo_accepted:
+                    if geo_accepted not in valid_geos:
+                        valid_geos.insert(0, geo_accepted)
+                    merged.geography_codes = valid_geos
+                else:
+                    merged.geography_code = valid_geos[0]
+                    merged.geography_name = geo_display(valid_geos[0])
+                    merged.geography_codes = valid_geos
+        elif raw_geos not in (None, "", []):
+            notes.append(f"geography_codes {raw_geos} rejected (must be a list)")
+        comp_val = data.get("comparison_geography")
+        if comp_val not in (None, ""):
+            code = resolve_geo(comp_val)
+            if code and code != merged.geography_code:
+                merged.comparison_geography = code
+            elif code == merged.geography_code:
+                notes.append(f"comparison_geography {comp_val} rejected (same as geography)")
+            else:
+                notes.append(f"comparison_geography {comp_val} rejected (not in catalogue)")
+
+        # categories (codes, names, multi-category lists) against loaded hierarchy
+        cat_accepted = None
+        cat_val = data.get("category_code")
+        if cat_val not in (None, ""):
+            code = resolve_category(cat_val)
+            if code:
+                merged.category_code = code
+                merged.category_name = code_to_name.get(code, merged.category_name)
+                cat_accepted = code
+            else:
+                notes.append(f"category_code {cat_val} rejected (not in loaded hierarchy)")
+        name_val = data.get("category_name")
+        if name_val not in (None, ""):
+            code = resolve_category(name_val)
+            if code:
+                if cat_accepted and code != cat_accepted:
+                    notes.append(f"category_name {name_val} rejected "
+                                 f"(does not match category_code {cat_accepted})")
+                elif not cat_accepted:
+                    merged.category_code = code
+                    merged.category_name = code_to_name.get(code, str(name_val))
+                    cat_accepted = code
+                else:
+                    merged.category_name = code_to_name.get(code, merged.category_name)
+            else:
+                notes.append(f"category_name {name_val} rejected (not in loaded hierarchy)")
+        raw_cats = data.get("category_codes")
+        if isinstance(raw_cats, list):
+            valid_cats: list[str] = []
+            for item in raw_cats:
+                code = resolve_category(item)
+                if code:
+                    if code not in valid_cats:
+                        valid_cats.append(code)
+                else:
+                    notes.append(f"category_codes entry {item} rejected "
+                                 "(not in loaded hierarchy)")
+            if valid_cats:
+                if cat_accepted:
+                    if cat_accepted not in valid_cats:
+                        valid_cats.insert(0, cat_accepted)
+                    merged.category_codes = valid_cats
+                else:
+                    merged.category_codes = valid_cats
+                    merged.category_code = valid_cats[0]
+                    merged.category_name = code_to_name.get(valid_cats[0], merged.category_name)
+                    cat_accepted = valid_cats[0]
+        elif raw_cats not in (None, "", []):
+            notes.append(f"category_codes {raw_cats} rejected (must be a list)")
+        if cat_accepted and not isinstance(raw_cats, list):
+            if not merged.category_codes or cat_accepted not in merged.category_codes:
+                merged.category_codes = [cat_accepted] + [
+                    c for c in merged.category_codes if c != cat_accepted]
+
+        # query parameters
+        top_val = data.get("top_n")
+        if top_val not in (None, ""):
+            n = None
+            if not isinstance(top_val, bool):
+                if isinstance(top_val, int):
+                    n = top_val
+                elif isinstance(top_val, float) and top_val.is_integer():
+                    n = int(top_val)
+                elif isinstance(top_val, str) and re.fullmatch(r"\d+", top_val.strip()):
+                    n = int(top_val.strip())
+            if n is not None and 1 <= n <= 100:
+                merged.top_n = n
+            else:
+                notes.append(f"top_n {top_val} rejected (must be an integer 1..100)")
+        threshold_val = data.get("threshold")
+        if threshold_val not in (None, ""):
+            tval = None
+            if isinstance(threshold_val, (int, float)) and not isinstance(threshold_val, bool):
+                tval = float(threshold_val)
+            elif isinstance(threshold_val, str):
+                tval = parse_number(threshold_val)
+            if tval is not None and math.isfinite(tval):
+                merged.threshold = float(tval)
+            else:
+                notes.append(f"threshold {threshold_val} rejected (must be numeric)")
+        level_val = data.get("level_filter")
+        if level_val not in (None, ""):
+            lv = str(level_val).strip().lower()
+            if lv in ALLOWED_LEVEL_FILTERS:
+                merged.level_filter = lv
+            else:
+                notes.append(f"level_filter {level_val} rejected (unsupported level)")
+
+        # periods (validated against the normalized question/context mention)
         for field in ("period_code", "period_start", "period_end"):
             v = data.get(field)
-            if v and _PERIOD_RE.match(str(v)):
-                # sanity: the month/year must be derivable from the question or context
-                if str(v)[:4] in ql or str(v) in ql or (context or {}).get("period_code") == v:
-                    setattr(merged, field, str(v))
+            if v in (None, ""):
+                continue
+            sv = str(v)
+            if not _PERIOD_RE.match(sv):
+                notes.append(f"{field} {v} rejected (not YYYY-MM)")
+                continue
+            if _period_mentioned(sv, ql, nq, context):
+                setattr(merged, field, sv)
+            else:
+                notes.append(f"{field} {v} rejected (not mentioned in question)")
+        rp_val = data.get("relative_period")
+        if rp_val not in (None, ""):
+            sv = str(rp_val).strip()
+            if not _RELATIVE_RE.match(sv):
+                notes.append(f"relative_period {rp_val} rejected (unsupported form)")
+            elif deterministic.relative_period:
+                if sv != deterministic.relative_period:
+                    notes.append(f"relative_period {rp_val} rejected "
+                                 "(differs from parsed relative period)")
                 else:
-                    notes.append(f"{field} {v} rejected (not mentioned in question)")
-        meas = data.get("measurement")
-        if meas in ("INDEX", "YOY_INFLATION", "MOM_CHANGE"):
+                    merged.relative_period = sv
+            elif deterministic.period_start or deterministic.period_end:
+                notes.append(f"relative_period {rp_val} rejected "
+                             "(explicit period present)")
+            elif _relative_mentioned(sv, nq):
+                merged.relative_period = sv
+            else:
+                notes.append(f"relative_period {rp_val} rejected "
+                             "(not mentioned in question)")
+
+        # measurement / indicator (catalogue-validated and kept consistent)
+        meas_raw = data.get("measurement")
+        meas = str(meas_raw).strip().upper() if meas_raw not in (None, "") else None
+        meas_provided = meas in ("INDEX", "YOY_INFLATION", "MOM_CHANGE")
+        if meas_provided:
             merged.measurement = meas
             merged.indicator = {"INDEX": "CPI_INDEX", "YOY_INFLATION": "CPI_INFLATION_YOY",
                                 "MOM_CHANGE": "CPI_INDEX"}.get(meas, merged.indicator)
+        elif meas_raw not in (None, ""):
+            notes.append(f"measurement {meas_raw} rejected (unsupported)")
+        ind_val = data.get("indicator")
+        if ind_val not in (None, ""):
+            iv = str(ind_val).strip()
+            if iv not in ind_set and iv.upper() in ind_set:
+                iv = iv.upper()
+            if iv in ind_set:
+                if meas_provided and merged.indicator != iv:
+                    notes.append(f"indicator {ind_val} rejected "
+                                 f"(does not match measurement {meas})")
+                else:
+                    merged.indicator = iv
+                    if not meas_provided:
+                        merged.measurement = {"CPI_INFLATION_YOY": "YOY_INFLATION",
+                                              "CPI_INDEX": "INDEX"}.get(iv, merged.measurement)
+            else:
+                notes.append(f"indicator {ind_val} rejected (not in catalogue)")
         if isinstance(data.get("wants_absolute_price"), bool) and re.search(r"\bprice", ql):
             merged.wants_absolute_price = data["wants_absolute_price"]
-        if str(data.get("sector") or "") in ("Rural", "Urban", "Combined"):
-            merged.sector = data["sector"]
+        sector_val = data.get("sector")
+        if sector_val not in (None, ""):
+            sector_map = {"rural": "Rural", "urban": "Urban", "combined": "Combined"}
+            sec = sector_map.get(str(sector_val).strip().lower())
+            if sec:
+                merged.sector = sec
+            else:
+                notes.append(f"sector {sector_val} rejected (must be Rural|Urban|Combined)")
+        if not deterministic.analysis and merged.analysis == "leaf_item_threshold" \
+                and merged.threshold is None:
+            notes.append("analysis leaf_item_threshold rejected (threshold required)")
+            merged.analysis = deterministic.analysis
+        clar_val = data.get("clarification_needed")
+        if clar_val is None:
+            clar_val = data.get("ambiguities")
+        if clar_val not in (None, ""):
+            if not isinstance(clar_val, list):
+                notes.append(f"clarification_needed {clar_val} rejected (must be a list)")
+            else:
+                extra: list[str] = []
+                for item in clar_val:
+                    if isinstance(item, str) and item.strip():
+                        s = item.strip()[:300]
+                        if s not in extra and s not in merged.ambiguities:
+                            extra.append(s)
+                    else:
+                        notes.append("clarification_needed entry rejected (must be text)")
+                merged.ambiguities = list(merged.ambiguities) + extra[:5]
+
         if deterministic.analysis:
             # The deterministic parser owns dedicated analysis routing and
             # field extraction. The LLM may cross-check but cannot replace
             # those fields (e.g. misclassifying core_inflation as AVAILABILITY).
-            fields = ("intent", "geography_code", "geography_name",
-                      "period_code", "period_start", "period_end",
-                      "measurement", "indicator", "wants_absolute_price", "sector")
+            fields = ("intent", "analysis", "geography_code", "geography_name",
+                      "geography_codes", "comparison_geography",
+                      "period_code", "period_start", "period_end", "relative_period",
+                      "measurement", "indicator", "wants_absolute_price", "sector",
+                      "category_code", "category_name", "category_codes",
+                      "top_n", "threshold", "level_filter", "ambiguities")
             for field in fields:
                 if getattr(merged, field) != getattr(deterministic, field):
                     notes.append(f"{field} override rejected (deterministic analysis "
