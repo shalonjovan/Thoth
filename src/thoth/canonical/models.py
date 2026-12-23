@@ -268,6 +268,28 @@ class ExternalAcquisitionRun(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class QuestionRun(Base):
+    """Immutable record of one question asked of Layer 3.
+
+    Stores the exact answer snapshot shown to the caller: parsed query,
+    plan, evidence bundle and layer trace. Kept as a read-only audit trail;
+    history replay must never re-run retrieval or recompute values."""
+    __tablename__ = "question_run"
+    run_id: Mapped[str] = mapped_column(String(64), primary_key=True,
+                                        default=lambda: "q-" + _id()[:16])
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    question: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(32), index=True, default="")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    engine: Mapped[str] = mapped_column(String(32), default="deterministic")
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    context: Mapped[dict] = mapped_column(JSON, default=dict)
+    parsed_query: Mapped[dict] = mapped_column(JSON, default=dict)
+    plan: Mapped[dict] = mapped_column(JSON, default=dict)
+    evidence_bundle: Mapped[dict] = mapped_column(JSON, default=dict)
+    layer_trace: Mapped[list] = mapped_column(JSON, default=list)
+
+
 class Job(Base):
     """Async job queue row (ingest | semantic | acquire)."""
     __tablename__ = "job"

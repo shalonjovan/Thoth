@@ -18,6 +18,7 @@ from thoth.layer1.catalogue import (
 from thoth.layer2.graph.integrate import latest_version
 from thoth.layer2.graph.traverse import edges as graph_edges
 from thoth.layer3 import statistics as stats
+from thoth.layer3.history import record_question_run
 from thoth.layer3.llm import phraser
 from thoth.layer3.planning import plan_query
 from thoth.layer3.trace import TraceRecorder, attach, merge_agent_trace
@@ -1470,10 +1471,8 @@ def agent_enabled(context: dict | None) -> bool:
     return os.environ.get("THOTH_AGENT_ENABLED", "").lower() in ("1", "true", "yes")
 
 
-def ask(session: Session, question: str, context: dict | None = None) -> dict:
-    """Public entry: deterministic by default; agent-orchestrated when
-    enabled (see layer3/agent.py). The agent layer only re-parses and
-    rewrites — every number still comes from the deterministic core."""
+def _ask_result(session: Session, question: str, context: dict | None = None) -> dict:
+    """Run deterministic or agent-orchestrated answer generation."""
     if agent_enabled(context):
         try:
             from thoth.layer3.agent import make_orchestrator
@@ -1484,3 +1483,38 @@ def ask(session: Session, question: str, context: dict | None = None) -> dict:
         except Exception:
             return _deterministic_ask(session, question, context)
     return _deterministic_ask(session, question, context)
+
+
+def ask(session: Session, question: str, context: dict | None = None) -> dict:
+    """Public entry: deterministic by default; agent-orchestrated when
+    enabled (see layer3/agent.py). The agent layer only re-parses and
+    rewrites — every number still comes from the deterministic core.
+
+    Every call is recorded to question history as a side channel; storage
+    failures never affect the returned answer."""
+    import time as _time
+    started = _time.perf_counter()
+    try:
+        result = _ask_result(session, question, context)
+    except Exception:
+        try:
+            record_question_run(
+                session, question, context,
+                {"question": question, "status": "ERROR", "answer": "",
+                 "parsed_query": {}, "plan": {}, "evidence_bundle": {},
+                 "layer_trace": []},
+                duration_ms=round((_time.perf_counter() - started) * 1000),
+            )
+        except Exception:
+            pass
+        raise
+    try:
+        run_id = record_question_run(
+            session, question, context, result,
+            duration_ms=round((_time.perf_counter() - started) * 1000),
+        )
+        if run_id:
+            result = {**result, "question_id": run_id}
+    except Exception:
+        pass
+    return result
