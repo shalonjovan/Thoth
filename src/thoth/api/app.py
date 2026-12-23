@@ -15,6 +15,7 @@ from thoth.canonical.store import session_factory
 from thoth.layer1.catalogue import catalogue as catalogue_fn
 from thoth.layer2.graph.integrate import latest_version
 from thoth.layer2.graph.traverse import edges as graph_edges, nodes as graph_nodes
+from thoth.layer3.history import get_question_run, list_question_runs
 
 app = FastAPI(title="Thoth — AI-First Statistical Intelligence Platform", version="0.1.0")
 
@@ -110,7 +111,7 @@ def _startup():
 import time as _time
 
 _rate_buckets: dict[str, list[float]] = {}
-_PUBLIC_PATHS = {"/health", "/health/live", "/ready", "/"}
+_PUBLIC_PATHS = {"/health", "/health/live", "/ready", "/", "/history"}
 
 
 @app.middleware("http")
@@ -376,6 +377,28 @@ def ask_ep(body: AskRequest):
         s.close()
 
 
+@app.get("/questions")
+def questions_ep(limit: int = 50, offset: int = 0):
+    s = get_factory()()
+    try:
+        return {"questions": list_question_runs(
+            s, limit=min(max(int(limit), 1), 200), offset=max(int(offset), 0))}
+    finally:
+        s.close()
+
+
+@app.get("/questions/{run_id}")
+def question_detail_ep(run_id: str):
+    s = get_factory()()
+    try:
+        record = get_question_run(s, run_id)
+        if record is None:
+            return JSONResponse(status_code=404, content={"error": f"unknown question {run_id}"})
+        return record
+    finally:
+        s.close()
+
+
 ONTOLOGY_EDGE_TYPES = {"PART_OF", "MEASURED_BY", "MEASURED_FOR", "MEASURED_IN", "HAS_UNIT",
                        "ATTRIBUTE_OF", "SEMANTIC_FK"}
 CAUSAL_EDGE_TYPES = {"CORRELATED_WITH", "PREDICTS", "INFLUENCES", "CAUSES"}
@@ -613,10 +636,19 @@ def evals_latest():
     return {"available": True, "results": json.loads(p.read_text())}
 
 
-@app.get("/", response_class=HTMLResponse)
-def ui():
+def _ui_html() -> HTMLResponse:
     html = Path(__file__).parent / "static" / "index.html"
     return HTMLResponse(html.read_text() if html.exists() else "<h1>Thoth</h1>")
+
+
+@app.get("/", response_class=HTMLResponse)
+def ui():
+    return _ui_html()
+
+
+@app.get("/history", response_class=HTMLResponse)
+def history_page():
+    return _ui_html()
 
 
 def run():

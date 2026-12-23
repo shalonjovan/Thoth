@@ -169,6 +169,47 @@ def test_ready_endpoint(client):
     assert live.status_code == 200 and live.json()["status"] == "ok"
 
 
+def test_question_history_api_round_trip(client):
+    r = client.post("/ask", json={
+        "question": "What was the CPI inflation for All India, Combined sector, in October 2026?"})
+    assert r.status_code == 200
+    body = r.json()
+    qid = body.get("question_id")
+    assert qid and qid.startswith("q-")
+
+    listing = client.get("/questions").json()["questions"]
+    assert listing and listing[0]["run_id"]
+    assert any(row["run_id"] == qid for row in listing)
+    row = next(row for row in listing if row["run_id"] == qid)
+    assert row["question"] == body["question"]
+    assert row["status"] == body["status"]
+    assert "evidence_bundle" not in row and "layer_trace" not in row
+
+    detail = client.get(f"/questions/{qid}").json()
+    assert detail["question_id"] == qid
+    assert detail["answer"] == body["answer"]
+    assert detail["status"] == body["status"]
+    assert detail["evidence_bundle"] == body["evidence_bundle"]
+    assert detail["layer_trace"] == body["layer_trace"]
+    assert detail["plan"] == body["plan"]
+    assert detail["parsed_query"] == body["parsed_query"]
+    assert detail["created_at"]
+
+    missing = client.get("/questions/q-nope")
+    assert missing.status_code == 404 and "error" in missing.json()
+
+    page = client.get("/history")
+    assert page.status_code == 200 and "/static/app.js" in page.text
+
+
+def test_question_history_honours_token_guard(client, monkeypatch):
+    monkeypatch.setenv("THOTH_API_TOKEN", "history-secret")
+    assert client.get("/questions").status_code == 401
+    ok = client.get("/questions", headers={"X-Thoth-Token": "history-secret"})
+    assert ok.status_code == 200
+    assert client.get("/history").status_code == 200
+
+
 def test_jobs_api_and_worker(client, monkeypatch):
     import time
     from thoth import jobs as jobs_mod
