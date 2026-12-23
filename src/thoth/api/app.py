@@ -16,6 +16,9 @@ from thoth.layer1.catalogue import catalogue as catalogue_fn
 from thoth.layer2.graph.integrate import latest_version
 from thoth.layer2.graph.traverse import edges as graph_edges, nodes as graph_nodes
 from thoth.layer3.history import get_question_run, list_question_runs
+from thoth.layer3.workflow import (
+    build_question_workflow, build_semantic_workflow, topology,
+)
 
 app = FastAPI(title="Thoth — AI-First Statistical Intelligence Platform", version="0.1.0")
 
@@ -111,7 +114,7 @@ def _startup():
 import time as _time
 
 _rate_buckets: dict[str, list[float]] = {}
-_PUBLIC_PATHS = {"/health", "/health/live", "/ready", "/", "/history"}
+_PUBLIC_PATHS = {"/health", "/health/live", "/ready", "/", "/history", "/agents"}
 
 
 @app.middleware("http")
@@ -399,6 +402,27 @@ def question_detail_ep(run_id: str):
         s.close()
 
 
+@app.get("/agent-workflow")
+def agent_workflow_ep(run_id: str | None = None):
+    """Agent workflow visibility: static topology, one recorded run's node
+    outputs (latest by default) and the latest Layer-2 semantic stage."""
+    bootstrap()
+    s = get_factory()()
+    try:
+        if run_id:
+            record = get_question_run(s, run_id)
+            if record is None:
+                return JSONResponse(status_code=404, content={"error": f"unknown question {run_id}"})
+        else:
+            latest = list_question_runs(s, limit=1)
+            record = get_question_run(s, latest[0]["run_id"]) if latest else None
+        run = build_question_workflow(record) if record is not None else None
+        return {"topology": topology(), "run": run,
+                "semantic": build_semantic_workflow(s)}
+    finally:
+        s.close()
+
+
 ONTOLOGY_EDGE_TYPES = {"PART_OF", "MEASURED_BY", "MEASURED_FOR", "MEASURED_IN", "HAS_UNIT",
                        "ATTRIBUTE_OF", "SEMANTIC_FK"}
 CAUSAL_EDGE_TYPES = {"CORRELATED_WITH", "PREDICTS", "INFLUENCES", "CAUSES"}
@@ -648,6 +672,11 @@ def ui():
 
 @app.get("/history", response_class=HTMLResponse)
 def history_page():
+    return _ui_html()
+
+
+@app.get("/agents", response_class=HTMLResponse)
+def agents_page():
     return _ui_html()
 
 

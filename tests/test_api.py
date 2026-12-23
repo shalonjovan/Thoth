@@ -210,6 +210,74 @@ def test_question_history_honours_token_guard(client, monkeypatch):
     assert client.get("/history").status_code == 200
 
 
+def test_agent_workflow_api_selects_latest_and_requested_runs(client):
+    r1 = client.post("/ask", json={
+        "question": "What was the CPI inflation for All India, Combined sector, in October 2026?"})
+    assert r1.status_code == 200
+    first = r1.json()
+    r2 = client.post("/ask", json={"question": "Inflation rate of India in 2025"})
+    assert r2.status_code == 200
+    second = r2.json()
+
+    latest = client.get("/agent-workflow")
+    assert latest.status_code == 200
+    body = latest.json()
+    assert set(body) == {"topology", "run", "semantic"}
+    assert set(body["topology"]) == {"layer3", "layer2"}
+    assert body["run"]["run_id"] == second["question_id"]
+    assert body["run"]["question"] == "Inflation rate of India in 2025"
+    assert body["semantic"]["nodes"]["graph"]["output"]["version"]
+
+    earlier = client.get("/agent-workflow", params={"run_id": first["question_id"]})
+    assert earlier.status_code == 200
+    earlier_body = earlier.json()
+    assert earlier_body["run"]["run_id"] == first["question_id"]
+    assert earlier_body["run"]["question"] == first["question"]
+    assert earlier_body["run"]["nodes"]["tools"]["output"]["status"] == "ANSWERED"
+
+    missing = client.get("/agent-workflow", params={"run_id": "q-does-not-exist"})
+    assert missing.status_code == 404 and "error" in missing.json()
+
+
+def test_agent_workflow_api_exposes_agent_outputs_and_page(client):
+    from tests.test_agent import FakeClient, Q
+    from thoth.api.app import get_factory
+    from thoth.layer3.answer import ask
+
+    s = get_factory()()
+    try:
+        result = ask(s, Q, {"agent": True, "_agent_client": FakeClient(),
+                            "agent_engine": "custom"})
+    finally:
+        s.close()
+    assert result["status"] == "ANSWERED"
+    run_id = result["question_id"]
+
+    resp = client.get("/agent-workflow", params={"run_id": run_id})
+    assert resp.status_code == 200
+    body = resp.json()
+    run = body["run"]
+    assert run["engine"] == "agent"
+    assert run["path"] == ["understand", "tools", "answer", "validate",
+                           "evaluate", "accept"]
+    assert run["nodes"]["understand"]["output"]["source"] == "llm"
+    assert run["nodes"]["answer"]["output"]["text"] == result["answer"]
+    assert run["nodes"]["accept"]["output"]["final_answer"] == result["answer"]
+    assert "_agent_client" not in resp.text
+
+    page = client.get("/agents")
+    assert page.status_code == 200
+    assert "/static/app.js" in page.text
+
+
+def test_agent_workflow_token_guard(client, monkeypatch):
+    monkeypatch.setenv("THOTH_API_TOKEN", "workflow-secret")
+    assert client.get("/agent-workflow").status_code == 401
+    ok = client.get("/agent-workflow", headers={"X-Thoth-Token": "workflow-secret"})
+    assert ok.status_code == 200
+    assert client.get("/agents").status_code == 200
+
+
 def test_jobs_api_and_worker(client, monkeypatch):
     import time
     from thoth import jobs as jobs_mod
