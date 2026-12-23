@@ -34,7 +34,7 @@ from thoth.layer1.catalogue import observations_for_slice
 from thoth.layer3.answer import ask
 
 _ROOT = Path(__file__).resolve().parents[3]
-_DEFAULT_QUESTIONS = _ROOT / "evals" / "questions.json"
+_DEFAULT_QUESTIONS = Path("evals") / "questions.json"
 _MIN_BROAD_OBSERVATIONS = 10_000
 _MIN_BROAD_GEOGRAPHIES = 10
 _MIN_BROAD_PERIODS = 12
@@ -80,9 +80,9 @@ def benchmark_database_url() -> str | None:
     configured = os.environ.get("THOTH_BENCHMARK_DATABASE_URL")
     if configured:
         return configured
-    local_store = _ROOT / "thoth.db"
-    if local_store.is_file():
-        return f"sqlite:///{local_store}"
+    for local_store in (Path.cwd() / "thoth.db", _ROOT / "thoth.db"):
+        if local_store.is_file():
+            return f"sqlite:///{local_store}"
     return None
 
 

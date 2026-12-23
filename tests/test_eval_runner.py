@@ -267,3 +267,29 @@ def test_questions_file_has_only_question_inputs():
 
     assert len(questions) == 12
     assert all(set(question) == {"id", "group", "question"} for question in questions)
+
+
+def test_default_questions_follow_working_directory_for_installed_package(
+    tmp_path, monkeypatch,
+):
+    questions_dir = tmp_path / "evals"
+    questions_dir.mkdir()
+    local_question = {
+        "id": "local",
+        "group": "custom",
+        "question": "Use the questions beside the application.",
+    }
+    (questions_dir / "questions.json").write_text(
+        json.dumps({"questions": [local_question]}))
+    monkeypatch.chdir(tmp_path)
+
+    assert runner.load_questions() == [local_question]
+
+
+def test_default_benchmark_database_follows_working_directory(tmp_path, monkeypatch):
+    database = tmp_path / "thoth.db"
+    database.touch()
+    monkeypatch.delenv("THOTH_BENCHMARK_DATABASE_URL", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    assert runner.benchmark_database_url() == f"sqlite:///{database}"
