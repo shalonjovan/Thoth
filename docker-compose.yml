@@ -25,6 +25,7 @@ services:
     environment:
       THOTH_DATABASE_URL: postgresql+psycopg://thoth:${THOTH_POSTGRES_PASSWORD}@postgres:5432/thoth
       THOTH_API_TOKEN: ${THOTH_API_TOKEN:-}
+      THOTH_PUBLIC_DEMO: ${THOTH_PUBLIC_DEMO:-0}
       THOTH_AGENT_ENABLED: "1"
       THOTH_SEMANTIC_AUTO: "1"
       THOTH_BOOTSTRAP_MODE: live

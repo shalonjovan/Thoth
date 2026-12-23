@@ -54,3 +54,20 @@ def test_rate_limit_trips(client, monkeypatch):
     monkeypatch.delenv("THOTH_API_TOKEN", raising=False)
     codes = [client.get("/discover").status_code for _ in range(5)]
     assert 429 in codes
+
+
+def test_public_demo_allows_reads_and_ask_but_protects_admin_writes(client, monkeypatch):
+    monkeypatch.setenv("THOTH_API_TOKEN", "secret-token")
+    monkeypatch.setenv("THOTH_PUBLIC_DEMO", "1")
+    for path in ("/catalogue", "/ontology-graph", "/causal-graph",
+                 "/unified-graph", "/questions", "/agent-workflow"):
+        assert client.get(path).status_code == 200, path
+    ask_resp = client.post("/ask", json={
+        "question": "What was the CPI index for All India, Combined sector, in October 2026?",
+        "context": {"agent": False},
+    })
+    assert ask_resp.status_code == 200
+    for admin_path in ("/ingest/mospi_cpi", "/refresh/mospi_cpi", "/acquire",
+                       "/semantic/run", "/jobs", "/approve/fake-release"):
+        assert client.post(admin_path, json={}).status_code == 401, admin_path
+    assert client.get("/jobs").status_code == 401

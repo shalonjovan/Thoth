@@ -119,16 +119,44 @@ import time as _time
 
 _rate_buckets: dict[str, list[float]] = {}
 _PUBLIC_PATHS = {"/health", "/health/live", "/ready", "/", "/history", "/agents"}
+_PUBLIC_DEMO_READ_EXACT = {
+    "/catalogue",
+    "/discover",
+    "/refresh-status",
+    "/releases",
+    "/questions",
+    "/agent-workflow",
+    "/ontology-graph",
+    "/causal-graph",
+    "/unified-graph",
+    "/semantic/status",
+    "/evals/latest",
+}
+_PUBLIC_DEMO_READ_PREFIXES = ("/datasets/", "/graph/", "/questions/", "/external/")
+
+
+def _is_public_demo_request(method: str, path: str) -> bool:
+    if os.environ.get("THOTH_PUBLIC_DEMO", "") != "1":
+        return False
+    if method == "POST" and path == "/ask":
+        return True
+    if method != "GET":
+        return False
+    return path in _PUBLIC_DEMO_READ_EXACT or path.startswith(_PUBLIC_DEMO_READ_PREFIXES)
 
 
 @app.middleware("http")
 async def _security_middleware(request, call_next):
     """Token auth (when THOTH_API_TOKEN set), per-IP rate limiting, headers.
     Reads fresh env each request so config applies without restart of
-    the module cache in tests; production sets env at deploy time."""
+    the module cache in tests; production sets env at deploy time.
+    Set THOTH_PUBLIC_DEMO=1 to expose read/graph/Q&A endpoints publicly while
+    keeping mutating admin endpoints (ingest/refresh/approve/acquire/jobs)
+    protected by THOTH_API_TOKEN."""
     path = request.url.path
     token = os.environ.get("THOTH_API_TOKEN", "")
-    if token and path not in _PUBLIC_PATHS and not path.startswith("/static/"):
+    if (token and path not in _PUBLIC_PATHS and not path.startswith("/static/")
+            and not _is_public_demo_request(request.method, path)):
         if request.headers.get("x-thoth-token") != token:
             return JSONResponse(status_code=401, content={"error": "authentication required"})
     # rate limit (in-process token bucket; multi-worker deployments should
