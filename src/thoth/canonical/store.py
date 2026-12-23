@@ -119,7 +119,16 @@ def release_precedes(
     return candidate_rank > incumbent_rank
 
 
-def latest_observations(session: Session, *, dataset_code: str | None = None) -> list[Observation]:
+def latest_observations(
+    session: Session,
+    *,
+    dataset_code: str | None = None,
+    indicator_id: str | None = None,
+    geography_ids: list[str] | set[str] | None = None,
+    period_ids: list[str] | set[str] | None = None,
+    category_codes: list[str] | set[str] | None = None,
+    non_null: bool = False,
+) -> list[Observation]:
     """Current view: for each logical key, the observation from the newest
     published release covering it. Revisions supersede, never erase."""
     from .models import Dataset
@@ -131,15 +140,35 @@ def latest_observations(session: Session, *, dataset_code: str | None = None) ->
         ).where(Dataset.code == dataset_code)
     else:
         q = q.join(DatasetRelease, Observation.release_id == DatasetRelease.release_id)
+    q = q.where(DatasetRelease.state.in_([PublicationState.published, PublicationState.approved]))
+    if indicator_id is not None:
+        q = q.where(Observation.indicator_id == indicator_id)
+    if geography_ids is not None:
+        geo_list = list(geography_ids)
+        if not geo_list:
+            return []
+        q = q.where(Observation.geography_id.in_(geo_list))
+    if period_ids is not None:
+        per_list = list(period_ids)
+        if not per_list:
+            return []
+        q = q.where(Observation.period_id.in_(per_list))
+    if category_codes is not None:
+        cat_list = list(category_codes)
+        if not cat_list:
+            return []
+        q = q.where(Observation.category_code.in_(cat_list))
+    if non_null:
+        q = q.where(Observation.value_numeric.is_not(None))
     q = q.outerjoin(IngestionRun, DatasetRelease.ingestion_run_id == IngestionRun.run_id)
     rows = session.execute(q).all()
+    if not rows:
+        return []
     releases = session.scalars(select(DatasetRelease)).all()
     releases_by_id = {release.release_id: release for release in releases}
     best: dict[tuple, tuple[Observation, DatasetRelease, datetime | None]] = {}
+    import json as _json
     for obs, rel, started_at in rows:
-        if rel.state not in (PublicationState.published, PublicationState.approved):
-            continue  # staged/quarantined releases are not in the current view until approved
-        import json as _json
         key = (obs.indicator_id, obs.geography_id, obs.period_id, obs.category_code,
                tuple(sorted((k, _json.dumps(v, sort_keys=True, default=str))
                             for k, v in (obs.dimensions or {}).items())))

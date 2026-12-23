@@ -137,8 +137,103 @@ def _base_rows(
         for node in session.scalars(select(ClassificationNode)).all()
     }
 
+    # Push slice filters directly into SQL so large PostgreSQL stores (800k+ rows)
+    # never load unrelated observations into memory.
+    sql_period_ids: list[str] | None = None
+    if filters.get("period_code") or filters.get("period_start") or filters.get("period_end"):
+        p_code = filters.get("period_code")
+        p_start = str(filters["period_start"]) if filters.get("period_start") else None
+        p_end = str(filters["period_end"]) if filters.get("period_end") else None
+        sql_period_ids = [
+            pid for pid, code in period_codes.items()
+            if (not p_code or code == p_code)
+            and (not p_start or code >= p_start)
+            and (not p_end or code <= p_end)
+        ]
+
+    sql_geo_ids: list[str] | None = None
+    if filters.get("geography_codes") is not None:
+        sql_geo_ids = list(filters["geography_codes"])
+    elif filters.get("geography_code") is not None:
+        sql_geo_ids = [filters["geography_code"]]
+    elif filters.get("geography_level"):
+        gl = filters["geography_level"]
+        sql_geo_ids = [code for code, g in geography_metadata_by_code.items() if g.level == gl]
+
+    sql_cat_codes: list[str] | None = None
+    if filters.get("category_codes") is not None:
+        sql_cat_codes = list(filters["category_codes"])
+    elif filters.get("category_code") is not None:
+        sql_cat_codes = [filters["category_code"]]
+    elif filters.get("category_parent"):
+        cp = filters["category_parent"]
+        desc = []
+        for code, node in nodes.items():
+            cur = node
+            visited = set()
+            while cur is not None and cur.code not in visited and cur.code != cp:
+                visited.add(cur.code)
+                cur = nodes.get(cur.parent_code)
+            if cur is not None and cur.code == cp:
+                desc.append(code)
+        sql_cat_codes = desc
+    elif filters.get("category_level"):
+        cl = filters["category_level"]
+        sql_cat_codes = [code for code, n in nodes.items() if n.level == cl]
+
+    if request.operation == "group_count" and sql_period_ids is None and sql_geo_ids is None:
+        from sqlalchemy import func as _func
+        from thoth.canonical.models import Dataset, DatasetRelease, Observation, PublicationState
+        gc_q = (
+            select(Observation.category_code, _func.min(Observation.observation_id))
+            .join(DatasetRelease, Observation.release_id == DatasetRelease.release_id)
+            .join(Dataset, DatasetRelease.dataset_id == Dataset.dataset_id)
+            .where(
+                Dataset.code == dataset_code,
+                Observation.indicator_id == indicator.indicator_id,
+                Observation.value_numeric.is_not(None),
+                Observation.category_code.is_not(None),
+                DatasetRelease.state.in_([PublicationState.published, PublicationState.approved]),
+            )
+            .group_by(Observation.category_code)
+        )
+        if sql_cat_codes is not None:
+            if not sql_cat_codes:
+                return []
+            gc_q = gc_q.where(Observation.category_code.in_(sql_cat_codes))
+        sample_ids = [obs_id for _, obs_id in session.execute(gc_q).all()]
+        if not sample_ids:
+            return []
+        sample_obs = session.scalars(
+            select(Observation).where(Observation.observation_id.in_(sample_ids))
+        ).all()
+        return [
+            {
+                "observation_id": obs.observation_id,
+                "indicator_code": indicator_code,
+                "geography_code": obs.geography_id,
+                "geography_name": geography_names.get(obs.geography_id, obs.geography_id),
+                "period_code": period_codes.get(obs.period_id, ""),
+                "category_code": obs.category_code,
+                "category_name": nodes[obs.category_code].name if obs.category_code in nodes else obs.category_code,
+                "dimensions": obs.dimensions or {},
+                "value": float(obs.value_numeric),
+                "unit_code": obs.unit_code,
+                "quality_flags": list(obs.quality_flags or []),
+            }
+            for obs in sample_obs
+        ]
+
     rows = []
-    for observation in latest_observations(session, dataset_code=dataset_code):
+    for observation in latest_observations(
+        session,
+        dataset_code=dataset_code,
+        indicator_id=indicator.indicator_id,
+        geography_ids=sql_geo_ids,
+        period_ids=sql_period_ids,
+        category_codes=sql_cat_codes,
+        non_null=True,
+    ):
         if observation.indicator_id != indicator.indicator_id:
             continue
         period_code = period_codes.get(observation.period_id)
@@ -217,12 +312,9 @@ def _base_rows(
             "quality_flags": list(observation.quality_flags or []),
         })
 
-    node_names = {
-        node.code: node.name
-        for node in session.scalars(select(ClassificationNode)).all()
-    }
     for row in rows:
-        row["category_name"] = node_names.get(row["category_code"], row["category_code"])
+        node = nodes.get(row["category_code"])
+        row["category_name"] = node.name if node is not None else row["category_code"]
     return rows
 
 

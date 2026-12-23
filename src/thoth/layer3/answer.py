@@ -1322,7 +1322,9 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
             answer = f"{answer}. Source: {src_name}."
         if statistical_request.dimensions.get("sector"):
             answer += f" Sector: {statistical_request.dimensions['sector']}."
-        if unit_label:
+        if statistical_request.operation == "group_count":
+            answer += " Unit: count."
+        elif unit_label:
             answer += f" Unit: {unit_label}."
         if statistical_request.operation == "compare" and unit_code == "percent":
             answer += " Differences are in percentage points."
