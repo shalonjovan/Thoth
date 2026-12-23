@@ -16,11 +16,12 @@ class FakeClient:
     name = "fake"
 
     def __init__(self, understand_period="2026-10", evaluator_ok=True,
-                 rewrite_text=None, fail_understand=False):
+                 rewrite_text=None, fail_understand=False, understand_intent="LOOKUP"):
         self.understand_period = understand_period
         self.evaluator_ok = evaluator_ok
         self.rewrite_text = rewrite_text
         self.fail_understand = fail_understand
+        self.understand_intent = understand_intent
         self.calls = []
 
     def chat(self, messages, **kw):
@@ -30,7 +31,7 @@ class FakeClient:
         if "query-understanding agent" in system:
             if self.fail_understand:
                 raise AgentUnavailable("fake outage")
-            payload = {"intent": "LOOKUP", "geography_code": "TAMIL_NADU",
+            payload = {"intent": self.understand_intent, "geography_code": "TAMIL_NADU",
                        "sector": "Combined", "period_code": self.understand_period,
                        "period_start": self.understand_period,
                        "period_end": self.understand_period,
@@ -105,6 +106,28 @@ def test_invented_number_in_rewrite_rejected(session):
     assert r["status"] == "ANSWERED"
     assert "99.99" not in r["answer"]
     assert "7.29" in r["answer"]
+
+
+def test_agent_allowed_numbers_include_integers_from_draft(session):
+    fake = FakeClient()
+    ask(session, Q, {"agent": True, "_agent_client": fake})
+    eval_call = [c for c in fake.calls
+                 if c and "Evaluate your draft" in (c[-1].get("content") or "")][-1]
+    prompt = eval_call[-1]["content"]
+    allowed = prompt.split("Numbers allowed (from evidence/draft): ", 1)[1] \
+                    .split(". Return ONLY JSON", 1)[0]
+    assert "2026" in allowed
+
+
+def test_agent_special_analysis_intent_override_rejected(session):
+    from thoth.layer3.agent import UnderstandAgent
+    fake = FakeClient(understand_intent="AVAILABILITY")
+    q = ("Calculate the core inflation rate (excluding food and fuel) at the "
+         "national level for September 2026.")
+    parsed, detail = UnderstandAgent(fake).parse(session, q, {})
+    assert parsed.analysis == "core_inflation"
+    assert parsed.intent == "LOOKUP"
+    assert any("override rejected" in n for n in detail["notes"])
 
 
 def test_no_agent_by_default(session):

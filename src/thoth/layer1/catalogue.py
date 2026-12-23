@@ -131,6 +131,34 @@ def series(session: Session, *, dataset_code: str, indicator_code: str,
     return sorted(out, key=lambda r: r["period_code"])
 
 
+def observations_for_slice(session: Session, *, dataset_code: str, indicator_code: str,
+                           geography_code: str, category_code: str | None = None,
+                           period_codes: list[str] | None = None,
+                           sector: str | None = None) -> list[dict]:
+    """Latest-view observations for a slice, including quality_flags.
+
+    Used for deterministic derived analyses (leaf-item filters, scoped
+    imputation audits) that need the observation metadata, not just a series.
+    """
+    rows = _filtered(session, dataset_code=dataset_code, indicator_code=indicator_code,
+                     geography_code=geography_code, category_code=category_code,
+                     period_codes=period_codes)
+    out = []
+    for obs, pcode in _latest_per_key(rows):
+        if obs.value_numeric is None:
+            continue
+        obs_sector = (obs.dimensions or {}).get("sector")
+        if sector is not None and obs_sector != sector:
+            continue
+        out.append({
+            "period_code": pcode, "value": obs.value_numeric, "unit": obs.unit_code,
+            "observation_id": obs.observation_id, "category_code": obs.category_code,
+            "sector": obs_sector, "quality_flags": list(obs.quality_flags or []),
+            "dimensions": obs.dimensions,
+        })
+    return sorted(out, key=lambda r: (r["period_code"], r["category_code"] or ""))
+
+
 def find_observation(session: Session, *, dataset_code: str, indicator_code: str,
                      geography_code: str, period_code: str, category_code: str,
                      sector: str | None = None) -> Observation | None:

@@ -49,7 +49,7 @@ def test_chat_model_wraps_sandbase_client(monkeypatch):
 
     def transport(payload):
         assert payload["model"] == "deepseek/deepseek-v4.1-flash-1214:free"
-        assert payload["reasoning"] == {"enabled": True}
+        assert "reasoning" not in payload
         return {"choices": [{"message": {"content": "ok-7.29",
                                          "reasoning_details": [{"type": "x"}]}}]}
 

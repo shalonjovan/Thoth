@@ -238,9 +238,81 @@ def test_live_slices_anchor_covers_assignment_geographies():
     assert (31, 3, 2026, 10) in anchor and (1, 3, 2026, 10) in anchor
     assert all(s[1] == 3 for s in anchor)  # Combined sector
     broad = live_slices(broad=True)
-    assert len(broad) == 858
-    assert {s[0] for s in broad} >= set(range(1, 38))
+    assert len(broad) == 37 * 3 * 22  # every geography x all sectors x all months
+    assert {s[0] for s in broad} == set(range(1, 38))
+    # State-level Rural/Urban coverage is required by sector benchmarks.
     assert (1, 1, 2026, 10) in broad and (1, 2, 2026, 10) in broad  # AI Rural/Urban
+    assert (31, 1, 2026, 8) in broad and (31, 2, 2026, 8) in broad  # TN Rural/Urban
+    assert (16, 1, 2026, 5) in broad and (16, 3, 2026, 10) in broad  # Kerala
+
+
+def test_broad_fetch_script_covers_state_rural_urban_slices():
+    import importlib.util
+    import pathlib
+    p = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "fetch_mospi_broad.py"
+    spec = importlib.util.spec_from_file_location("fetch_mospi_broad", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert len(mod.SLICES) == 37 * 3 * 22
+    for sl in ((1, 1, 2026, 10), (1, 2, 2026, 10), (31, 1, 2026, 8),
+               (16, 1, 2026, 5), (16, 2, 2026, 10)):
+        assert sl in mod.SLICES
+    p2 = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "ingest_broad.py"
+    spec2 = importlib.util.spec_from_file_location("ingest_broad", p2)
+    mod2 = importlib.util.module_from_spec(spec2)
+    spec2.loader.exec_module(mod2)
+    assert len(mod2.GROUPS) == 37 * 3
+    assert (31, 1) in mod2.GROUPS and (16, 2) in mod2.GROUPS
+
+
+def test_incremental_sector_slice_ingest_preserves_existing_release(tmp_path):
+    """Adding missing state Rural/Urban slices creates a new release and
+    never mutates/removes previously ingested observations/releases."""
+    import json as _json
+    from sqlalchemy import select
+    from thoth.canonical.models import DatasetRelease, Observation
+    from thoth.layer1.connectors.mospi_cpi import MospiCpiConnector
+    from thoth.layer1.ingestion import IngestionService
+    from thoth.registry.spec import load_specs
+
+    def row(state, sector, month, idx, infl):
+        return {"base_year": "2024", "series": "Current", "year": "2026",
+                "month": month, "state": state, "sector": sector,
+                "division": "Food and beverages", "group": None, "class": None,
+                "sub_class": None, "item": None, "code": "01", "index": idx,
+                "inflation": infl, "imputation": None}
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "1_3_2026_08.json").write_text(_json.dumps(
+        [row("All India", "Combined", "August", "110.05", "5.00")]))
+    spec = {s.dataset_code: s for s in load_specs("configs/sources")}["mospi_cpi"]
+    s = session_factory("sqlite://")()
+    svc = IngestionService(s, raw_dir=str(tmp_path / "raw"))
+    conn = MospiCpiConnector(cache_dir=str(cache))
+    r1 = svc.run(spec, conn, params={"slices": [(1, 3, 2026, 8)]})
+    assert r1.status == "SUCCESS"
+    old_release_ids = set(s.scalars(select(DatasetRelease.release_id)).all())
+    old_obs_ids = set(s.scalars(select(Observation.observation_id)).all())
+    assert len(old_obs_ids) == 2  # index + inflation
+
+    # Add only the previously missing state Rural slice (new release).
+    (cache / "31_1_2026_08.json").write_text(_json.dumps(
+        [row("Tamil Nadu", "Rural", "August", "111.10", "4.20")]))
+    r2 = svc.run(spec, conn, params={"slices": [(31, 1, 2026, 8)]})
+    assert r2.status == "SUCCESS"
+    assert set(s.scalars(select(DatasetRelease.release_id)).all()) > old_release_ids
+    after_obs_ids = set(s.scalars(select(Observation.observation_id)).all())
+    assert after_obs_ids > old_obs_ids
+    assert old_obs_ids <= after_obs_ids  # original vintages untouched
+    # Both old Combined and new Rural remain queryable in the latest view.
+    assert find_observation(s, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
+                            geography_code="ALL_INDIA", period_code="2026-08",
+                            category_code="01", sector="Combined").value_numeric == 110.05
+    assert find_observation(s, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
+                            geography_code="TAMIL_NADU", period_code="2026-08",
+                            category_code="01", sector="Rural").value_numeric == 111.10
+    s.close()
 
 
 def test_live_connector_tn_slice_fake_transport():

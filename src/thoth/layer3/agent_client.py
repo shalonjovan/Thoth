@@ -3,11 +3,9 @@
 Access pattern (verified against the Sandbase chat-completions API):
   POST https://api.sandbase.ai/v1/chat/completions
   Authorization: Bearer <SANDBASE_API_KEY>
-  {model: "deepseek/deepseek-v4.1-flash-1214:free", messages, max_tokens,
-   reasoning: {enabled: true}}
-Reasoning models may return reasoning_details which MUST be preserved
-verbatim when continuing the conversation — the evaluator follow-up turn
-does exactly that.
+  {model: "deepseek/deepseek-v4.1-flash-1214:free", messages, max_tokens}
+Reasoning models may return reasoning_details/reasoning_content which can be
+preserved on continuation turns when present.
 
 Key resolution (never logged, never committed):
   1. explicit api_keys / api_key argument
@@ -125,7 +123,7 @@ class SandbaseClient:
         if not self.api_keys and self._is_default_transport:
             raise AgentUnavailable("no Sandbase API key configured")
         payload = {"model": self.model, "messages": messages,
-                   "max_tokens": max_tokens, "reasoning": {"enabled": reasoning_enabled}}
+                   "max_tokens": max_tokens}
         keys = self.api_keys or [None]
         last_error: Exception | None = None
         for idx, key in enumerate(keys):

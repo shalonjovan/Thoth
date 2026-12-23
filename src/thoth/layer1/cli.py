@@ -53,7 +53,7 @@ def ingest_all(session, live: bool = True, include_downloads: bool = False,
                 except Exception as e:  # never block live ingest on fixture seed
                     print(f"[thoth] golden assignment fixture seed skipped: {e}", flush=True)
                 # Anchor slices (All India + Tamil Nadu, Combined) by default;
-                # --broad covers all 37 geographies + All India Rural/Urban.
+                # --broad covers all 37 geographies + all 3 sectors.
                 params = {"broad": mospi_broad, "workers": 4}
             else:
                 params = {"slices": [(1, 3, y, m) for (y, m) in
@@ -77,7 +77,7 @@ def main(argv=None) -> int:
     ap.add_argument("--dataset", action="append", dest="datasets", metavar="CODE",
                     help="ingest only this dataset_code (repeatable); default: all specs")
     ap.add_argument("--broad", action="store_true",
-                    help="MoSPI CPI: all 37 geographies x Combined + All India Rural/Urban "
+                    help="MoSPI CPI: all 37 geographies x all 3 sectors "
                          "(default: anchor slices All India + Tamil Nadu x Combined)")
     args = ap.parse_args(argv)
     factory = session_factory(args.db)

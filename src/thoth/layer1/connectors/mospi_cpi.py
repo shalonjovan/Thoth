@@ -38,12 +38,12 @@ def live_slices(broad: bool = False) -> list[tuple]:
 
     anchor (default): All India + Tamil Nadu x Combined x Jan2025-Oct2026
     (44 slices, reproduces all four assignment check values live).
-    broad: all 37 geographies x Combined (state_code 1..37, as in
-    scripts/fetch_mospi_broad.py) plus All India Rural/Urban (858 slices).
+    broad: all 37 geographies x all 3 sectors (Rural/Urban/Combined) x
+    Jan2025-Oct2026 (2442 slices; state-level sector benchmarks need it).
     """
     if broad:
-        return ([(s, 3, y, m) for s in range(1, 38) for (y, m) in ANCHOR_MONTHS]
-                + [(1, sec, y, m) for sec in (1, 2) for (y, m) in ANCHOR_MONTHS])
+        return [(s, sec, y, m) for s in range(1, 38) for sec in (1, 2, 3)
+                for (y, m) in ANCHOR_MONTHS]
     return [(st, 3, y, m) for st in ANCHOR_STATES for (y, m) in ANCHOR_MONTHS]
 
 

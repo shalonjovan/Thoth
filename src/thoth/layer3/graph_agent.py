@@ -37,7 +37,9 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.graph import END, START, StateGraph
 from pydantic import PrivateAttr
 
-from thoth.layer3.agent import AnswerAgent, EvaluatorAgent, UnderstandAgent, _bundle_numbers
+from thoth.layer3.agent import (
+    AnswerAgent, EvaluatorAgent, UnderstandAgent, _all_numbers, _bundle_numbers,
+)
 from thoth.layer3.validation import validate_claims
 
 
@@ -110,6 +112,7 @@ class _State(TypedDict, total=False):
     validation: dict
     verdict: dict
     _computed: Any
+    _allowed_numbers: Any
     trace: list
     final: dict
 
@@ -177,16 +180,18 @@ class LangGraphAgentOrchestrator:
         computed = _bundle_numbers(bundle)
         computed += [float(x) for x in re.findall(r"-?\d+\.\d{2}", state["draft"].get("answer") or "")]
         vals = validate_claims(text, bundle.get("graph_evidence") or [], computed)
+        allowed = computed + _all_numbers(state["draft"].get("answer") or "")
         trace.append({"step": "answer_validation", "ok": bool(vals.get("valid")),
                       "detail": vals.get("issues")})
-        return {"validation": vals, "trace": trace, "_computed": computed}
+        return {"validation": vals, "trace": trace, "_computed": computed,
+                "_allowed_numbers": allowed}
 
     def _n_evaluate(self, state: _State) -> dict:
         trace = list(state.get("trace") or [])
         _text, messages = state["rewrite"]
         try:
             verdict = EvaluatorAgent(self.adapter).evaluate(
-                messages, allowed_numbers=state.get("_computed"))
+                messages, allowed_numbers=state.get("_allowed_numbers") or state.get("_computed"))
             trace.append({"step": "evaluate", "ok": True, "detail": verdict})
             return {"verdict": verdict, "trace": trace}
         except Exception as e:

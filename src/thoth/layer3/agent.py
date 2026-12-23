@@ -110,6 +110,18 @@ class UnderstandAgent:
             merged.wants_absolute_price = data["wants_absolute_price"]
         if str(data.get("sector") or "") in ("Rural", "Urban", "Combined"):
             merged.sector = data["sector"]
+        if deterministic.analysis:
+            # The deterministic parser owns dedicated analysis routing and
+            # field extraction. The LLM may cross-check but cannot replace
+            # those fields (e.g. misclassifying core_inflation as AVAILABILITY).
+            fields = ("intent", "geography_code", "geography_name",
+                      "period_code", "period_start", "period_end",
+                      "measurement", "indicator", "wants_absolute_price", "sector")
+            for field in fields:
+                if getattr(merged, field) != getattr(deterministic, field):
+                    notes.append(f"{field} override rejected (deterministic analysis "
+                                 f"{deterministic.analysis})")
+            merged = deterministic.model_copy(deep=True)
         return merged, {"source": "llm", "notes": notes}
 
 
@@ -179,6 +191,10 @@ class EvaluatorAgent:
                 "overall_ok": bool(data.get("overall_ok"))}
 
 
+def _all_numbers(text: str) -> list[float]:
+    return [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", text or "")]
+
+
 def _bundle_numbers(bundle: dict) -> list[float]:
     nums: list[float] = []
     for o in bundle.get("observations") or []:
@@ -237,15 +253,16 @@ class CustomAgentOrchestrator:
             text, messages = rewritten
             bundle = result.get("evidence_bundle") or {}
             computed = _bundle_numbers(bundle)
-            # also allow numbers already in the (validated) draft: validator
-            # checks rewrite numbers against evidence numbers + draft numbers
+            draft_numbers = _all_numbers(result.get("answer") or "")
+            # validator checks rewrite numbers against evidence numbers + draft numbers
             import re as _re
             computed += [float(x) for x in _re.findall(r"-?\d+\.\d{2}", result.get("answer") or "")]
             vals = validate_claims(text, bundle.get("graph_evidence") or [], computed)
             trace.append({"step": "answer_validation", "ok": bool(vals.get("valid")),
                           "detail": vals.get("issues")})
             if vals.get("valid"):
-                verdict = _step("evaluate", lambda: EvaluatorAgent(self.client).evaluate(messages, allowed_numbers=computed))
+                verdict = _step("evaluate", lambda: EvaluatorAgent(self.client).evaluate(
+                    messages, allowed_numbers=computed + draft_numbers))
                 if verdict:
                     trace[-1]["detail"] = verdict
                     result.setdefault("evidence_bundle", {})["agent_evaluation"] = verdict

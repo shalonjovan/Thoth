@@ -13,7 +13,7 @@ from thoth.canonical.models import DatasetRelease
 from thoth.canonical.store import latest_observations
 from thoth.layer1.catalogue import (
     catalogue, category_hierarchy, dataset_categories, dataset_sectors,
-    find_observation, period_release_status, series,
+    find_observation, observations_for_slice, period_release_status, series,
 )
 from thoth.layer2.graph.integrate import latest_version
 from thoth.layer2.graph.traverse import edges as graph_edges
@@ -109,6 +109,352 @@ def _resolve_category(session: Session, question: str, parsed) -> str | None:
         parsed.category_name = best[0].title()
         return best[1]
     return parsed.category_code
+
+
+def _human_geo(code: str) -> str:
+    return (code or "").replace("_", " ").title()
+
+
+def _special_analysis_answer(session: Session, parsed, cat: list[dict], ds_code: str,
+                             ind: str, hierarchy: list[dict], cat_name: str,
+                             label: str, unit_label: str, sec_f: str | None,
+                             src_name: str):
+    """Deterministic answers for derived/analytical question shapes.
+
+    Returns (answer, computed_numbers, bundle_extra) or None. Every stated
+    derived number is returned in computed_numbers for claim validation.
+    """
+    analysis = parsed.analysis
+    nodes_by_code = {n["code"]: n for n in hierarchy}
+    period = parsed.period_code or parsed.period_start or parsed.period_end
+
+    def node_name(code: str, fallback: str | None = None) -> str:
+        return ((nodes_by_code.get(code) or {}).get("name") or fallback or code)
+
+    def obs_dict_row(obs, pcode: str, sector: str | None = None) -> dict:
+        return {"observation_id": obs.observation_id, "period": pcode,
+                "value": obs.value_numeric, "unit": obs.unit_code,
+                "release_status": period_release_status(pcode, session),
+                "category_code": obs.category_code, "sector": sector}
+
+    def series_dict_row(r: dict) -> dict:
+        return {"observation_id": r["observation_id"], "period": r["period_code"],
+                "value": r["value"], "unit": r.get("unit", ""),
+                "release_status": period_release_status(r["period_code"], session),
+                "category_code": r.get("category_code")}
+
+    if analysis == "core_inflation":
+        p = period
+        divisions = sorted((n for n in hierarchy if n["level"] == "division"),
+                           key=lambda n: n["code"])
+        excluded_codes = {"01", "04"}
+        kept, excluded, rows = [], [], []
+        for n in divisions:
+            o = find_observation(session, dataset_code=ds_code,
+                                 indicator_code="CPI_INFLATION_YOY",
+                                 geography_code=parsed.geography_code,
+                                 period_code=p, category_code=n["code"],
+                                 sector=parsed.sector)
+            if o is None or o.value_numeric is None:
+                continue
+            rows.append(obs_dict_row(o, p, parsed.sector))
+            if n["code"] in excluded_codes:
+                excluded.append((n, o.value_numeric))
+            else:
+                kept.append((n, o.value_numeric))
+        if not kept:
+            return None
+        avg = round(sum(v for _, v in kept) / len(kept), 2)
+        computed = [avg] + [v for _, v in kept] + [v for _, v in excluded]
+        ex_txt = "; ".join(f"{n['name']} ({n['code']}) = {v:.2f}%"
+                           for n, v in excluded) or "none loaded"
+        text = (f"Core inflation proxy for {_human_geo(parsed.geography_code)}, "
+                f"{parsed.sector} sector, {p}: {avg:.2f}% — an unweighted average of "
+                f"year-on-year inflation across the {len(kept)} divisions excluding "
+                "Food and beverages (01) and Housing, water, electricity, gas and other "
+                "fuels (04). Caveat: CPI item/division weights are not loaded, so this is "
+                "a transparent approximation/proxy, not the official weighted core-inflation "
+                f"series. Excluded official division values: {ex_txt}. Source: {src_name}.")
+        return text, computed, {
+            "observations": rows,
+            "weights_loaded": False,
+            "excluded_divisions": sorted(excluded_codes),
+            "calculations": ["unweighted mean of YoY inflation across non-excluded divisions"],
+        }
+
+    if analysis == "top_n_ranking":
+        n = parsed.top_n or 5
+        p = period
+        cat_code = parsed.category_code or "GEN"
+        entry = next((c for c in cat if c["dataset_code"] == ds_code), {})
+        geos = [g for g in (entry.get("geographies") or []) if g != "ALL_INDIA"]
+        vals = []
+        for g in geos:
+            o = find_observation(session, dataset_code=ds_code, indicator_code=ind,
+                                 geography_code=g, period_code=p,
+                                 category_code=cat_code, sector=parsed.sector)
+            if o is not None and o.value_numeric is not None:
+                vals.append((g, o))
+        if not vals:
+            return None
+        vals.sort(key=lambda x: (-x[1].value_numeric, x[0]))
+        top = vals[:n]
+        computed = [o.value_numeric for _, o in top]
+        body = "; ".join(f"{i}. {_human_geo(g)}: {o.value_numeric:.2f}%"
+                         for i, (g, o) in enumerate(top, start=1))
+        text = (f"Top {n} States/Union Territories by {parsed.sector} CPI inflation (YoY) "
+                f"in {p} (All India national aggregate excluded): {body}. Source: {src_name}.")
+        return text, computed, {
+            "observations": [obs_dict_row(o, p, parsed.sector) for _, o in top],
+            "ranking_excluded_geography": "ALL_INDIA",
+            "calculations": ["rank state/UT observations descending, excluding ALL_INDIA, take top N"],
+        }
+
+    if analysis == "benchmark_exceedance":
+        p = period
+        cat_code = parsed.category_code or "GEN"
+        bench = find_observation(session, dataset_code=ds_code, indicator_code=ind,
+                                 geography_code="ALL_INDIA", period_code=p,
+                                 category_code=cat_code, sector=parsed.sector)
+        if bench is None or bench.value_numeric is None:
+            return None
+        entry = next((c for c in cat if c["dataset_code"] == ds_code), {})
+        geos = [g for g in (entry.get("geographies") or []) if g != "ALL_INDIA"]
+        exceeding = []
+        for g in geos:
+            o = find_observation(session, dataset_code=ds_code, indicator_code=ind,
+                                 geography_code=g, period_code=p,
+                                 category_code=cat_code, sector=parsed.sector)
+            if o is not None and o.value_numeric is not None \
+                    and o.value_numeric > bench.value_numeric:
+                exceeding.append((g, o))
+        exceeding.sort(key=lambda x: (-x[1].value_numeric, x[0]))
+        computed = [bench.value_numeric] + [o.value_numeric for _, o in exceeding]
+        bname = node_name(cat_code, cat_name)
+        if exceeding:
+            body = "; ".join(f"{_human_geo(g)} = {o.value_numeric:.2f}"
+                             for g, o in exceeding)
+            text = (f"All India {parsed.sector} CPI index for {bname} ({cat_code}) in {p} "
+                    f"was {bench.value_numeric:.2f}. States where the {parsed.sector} CPI index "
+                    f"exceeded the All India benchmark: {body}. Source: {src_name}.")
+        else:
+            text = (f"All India {parsed.sector} CPI index for {bname} ({cat_code}) in {p} "
+                    f"was {bench.value_numeric:.2f}. No loaded State/UT recorded a "
+                    f"{parsed.sector} CPI index above that benchmark. Source: {src_name}.")
+        return text, computed, {
+            "observations": [obs_dict_row(bench, p, parsed.sector)] +
+                            [obs_dict_row(o, p, parsed.sector) for _, o in exceeding],
+            "benchmark_geography": "ALL_INDIA",
+            "calculations": ["compare each state/UT index against the All India same-sector index"],
+        }
+
+    if analysis == "sector_spread":
+        p = period
+        divisions = sorted((n for n in hierarchy if n["level"] == "division"),
+                           key=lambda n: n["code"])
+        parts, rows, computed = [], [], []
+        for n in divisions:
+            urban = find_observation(session, dataset_code=ds_code, indicator_code=ind,
+                                     geography_code=parsed.geography_code, period_code=p,
+                                     category_code=n["code"], sector="Urban")
+            rural = find_observation(session, dataset_code=ds_code, indicator_code=ind,
+                                     geography_code=parsed.geography_code, period_code=p,
+                                     category_code=n["code"], sector="Rural")
+            if urban is None or rural is None or urban.value_numeric is None \
+                    or rural.value_numeric is None:
+                continue
+            u, r = urban.value_numeric, rural.value_numeric
+            d = round(u - r, 2)
+            computed.extend([u, r, d])
+            rows.extend([obs_dict_row(urban, p, "Urban"), obs_dict_row(rural, p, "Rural")])
+            parts.append(f"{n['name']} ({n['code']}): Urban {u:.2f}%, Rural {r:.2f}%, "
+                         f"difference {d:.2f} percentage points")
+        if not parts:
+            return None
+        text = (f"Urban minus Rural CPI inflation (YoY) by Division, "
+                f"{_human_geo(parsed.geography_code)}, {p}: " + "; ".join(parts) +
+                f". Source: {src_name}.")
+        return text, computed, {
+            "observations": rows,
+            "calculations": ["difference = Urban YoY inflation − Rural YoY inflation per division"],
+        }
+
+    if analysis == "monthly_listing":
+        p_start, p_end = parsed.period_start, parsed.period_end
+        rows = series(session, dataset_code=ds_code, indicator_code=ind,
+                      geography_code=parsed.geography_code,
+                      category_code=parsed.category_code or "GEN", sector=sec_f)
+        rows = [r for r in rows
+                if (not p_start or r["period_code"] >= p_start)
+                and (not p_end or r["period_code"] <= p_end)]
+        if not rows:
+            return None
+        computed = [r["value"] for r in rows]
+        body = "; ".join(f"{r['period_code']}: {r['value']:.2f}" for r in rows)
+        sector_txt = f", {sec_f} sector" if sec_f else ""
+        cname = node_name(parsed.category_code or "GEN", cat_name)
+        text = (f"Monthly {label} for {cname}, {_human_geo(parsed.geography_code)}"
+                f"{sector_txt}, {p_start} to {p_end}: {body} ({unit_label}). "
+                f"Source: {src_name}.")
+        return text, computed, {
+            "observations": [series_dict_row(r) for r in rows],
+            "calculations": ["list each loaded monthly observation in chronological window"],
+        }
+
+    if analysis == "leaf_item_threshold":
+        p = period
+        threshold = parsed.threshold if parsed.threshold is not None else 0.0
+        div_code = parsed.category_code or "01"
+        level = parsed.level_filter or "item"
+        rows = observations_for_slice(session, dataset_code=ds_code, indicator_code=ind,
+                                      geography_code=parsed.geography_code,
+                                      period_codes=[p] if p else None,
+                                      sector=parsed.sector)
+        selected = []
+        for r in rows:
+            ccode = r.get("category_code") or ""
+            node = nodes_by_code.get(ccode)
+            if not node or node.get("level") != level:
+                continue
+            if not ccode.startswith(div_code + "."):
+                continue
+            if r["value"] > threshold:
+                selected.append((r, node))
+        selected.sort(key=lambda x: (-x[0]["value"], x[1]["name"]))
+        if not selected:
+            text = (f"No leaf Items under {node_name(div_code, cat_name)} ({div_code}) had "
+                    f"CPI inflation (YoY) above {threshold:g}% in the {parsed.sector} sector, "
+                    f"{p}. Source: {src_name}.")
+        else:
+            body = "; ".join(f"{n['name']}: {r['value']:.2f}%"
+                             for r, n in selected)
+            text = (f"Specific leaf Items under {node_name(div_code, cat_name)} ({div_code}) "
+                    f"with CPI inflation (YoY) above {threshold:g}% in the {parsed.sector} "
+                    f"sector, {p}: {body}. Only item-level (leaf) observations are listed; "
+                    f"aggregates and items at or below the threshold are excluded. Source: {src_name}.")
+        computed = [r["value"] for r, _ in selected]
+        return text, computed, {
+            "observations": [series_dict_row(r) for r, _ in selected],
+            "level_filter": level,
+            "threshold": threshold,
+            "calculations": ["filter hierarchy level=item under division, then value > threshold"],
+        }
+
+    if analysis == "distinct_subclass_counts":
+        divisions = sorted((n for n in hierarchy if n["level"] == "division"),
+                           key=lambda n: n["code"])
+        counts, parts = {}, []
+        for n in divisions:
+            prefix = n["code"] + "."
+            cnt = len({x["code"] for x in hierarchy
+                       if x["level"] == "sub_class" and x["code"].startswith(prefix)})
+            counts[n["code"]] = cnt
+            parts.append(f"{n['name']} ({n['code']}): {cnt}")
+        text = ("Distinct Sub Classes per Division in Current Series (Base Year 2024): "
+                + "; ".join(parts) +
+                ". Source: MoSPI CPI classification hierarchy (Current Series, base 2024).")
+        return text, [], {
+            "hierarchy": hierarchy,
+            "subclass_counts": counts,
+            "calculations": ["distinct classification nodes at level=sub_class grouped by division prefix"],
+        }
+
+    if analysis == "trend_external_context":
+        geos = parsed.geography_codes or [parsed.geography_code]
+        cats = parsed.category_codes or ([parsed.category_code] if parsed.category_code else [])
+        p_start, p_end = parsed.period_start, parsed.period_end
+        all_rows, computed, parts = [], [], []
+        for g in geos:
+            for c in cats:
+                rows = series(session, dataset_code=ds_code, indicator_code=ind,
+                              geography_code=g, category_code=c, sector=sec_f)
+                rows = [r for r in rows
+                        if (not p_start or r["period_code"] >= p_start)
+                        and (not p_end or r["period_code"] <= p_end)]
+                if not rows:
+                    continue
+                all_rows.extend(rows)
+                computed.extend(r["value"] for r in rows)
+                cname = node_name(c, cat_name if len(cats) == 1 else None)
+                body = "; ".join(f"{r['period_code']}: {r['value']:.2f}%" for r in rows)
+                parts.append(f"{_human_geo(g)} — {cname} ({c}): {body}")
+        if not parts:
+            return None
+        qlow = (parsed.question or "").lower()
+        if "weather" in qlow or "mandi" in qlow:
+            context_note = (
+                "External context: weather and mandi supply data were not fetched or loaded "
+                "in this deterministic run; no external weather/mandi observations are cited, "
+                "so no causal attribution is made. This external context is kept separate "
+                "from official MoSPI CPI data.")
+        else:
+            context_note = (
+                "External context: socioeconomic impact data were not fetched or loaded in "
+                "this deterministic run; no external socioeconomic observations are cited, "
+                "so no causal attribution is made. This external context is kept separate "
+                "from official MoSPI CPI data.")
+        text = ("Official MoSPI CPI inflation (YoY) trend: " + ". ".join(parts) +
+                f". Source: {src_name}. " + context_note)
+        return text, computed, {
+            "observations": [series_dict_row(r) for r in all_rows],
+            "external_context": {
+                "status": "not_fetched", "official_data": False,
+                "label": "External context (not official MoSPI data)",
+            },
+            "calculations": ["list monthly YoY inflation observations for requested geographies/categories"],
+        }
+
+    if analysis == "quarterly_comparison_imputation":
+        cats = parsed.category_codes or ([parsed.category_code] if parsed.category_code else [])
+        p_start, p_end = parsed.period_start, parsed.period_end
+        computed, cat_parts, audit_rows = [], [], []
+        imputed = 0
+        for c in cats:
+            rows = series(session, dataset_code=ds_code, indicator_code=ind,
+                          geography_code=parsed.geography_code, category_code=c, sector=sec_f)
+            rows = [r for r in rows
+                    if (not p_start or r["period_code"] >= p_start)
+                    and (not p_end or r["period_code"] <= p_end)]
+            qmap: dict[int, list[float]] = {}
+            for r in rows:
+                month = int(r["period_code"][5:7])
+                qmap.setdefault((month - 1) // 3 + 1, []).append(r["value"])
+            qparts = []
+            for q in sorted(qmap):
+                avg = round(sum(qmap[q]) / len(qmap[q]), 2)
+                computed.append(avg)
+                qparts.append(f"Q{q} = {avg:.2f}%")
+            if qparts:
+                cat_parts.append(f"{node_name(c, cat_name)} ({c}): " + ", ".join(qparts))
+            audited = observations_for_slice(
+                session, dataset_code=ds_code, indicator_code=ind,
+                geography_code=parsed.geography_code, category_code=c,
+                period_codes=None, sector=sec_f)
+            audited = [r for r in audited
+                       if (not p_start or r["period_code"] >= p_start)
+                       and (not p_end or r["period_code"] <= p_end)]
+            audit_rows.extend(audited)
+            imputed += sum(1 for r in audited
+                           if any("imput" in str(f).lower()
+                                  for f in (r.get("quality_flags") or [])))
+        if not cat_parts:
+            return None
+        total = len(audit_rows)
+        text = (f"Combined CPI inflation (YoY) by Division for Q1–Q3 2026, "
+                f"{_human_geo(parsed.geography_code)}: " + "; ".join(cat_parts) +
+                ". Quarterly values are simple averages of the loaded monthly YoY "
+                f"inflation observations. Imputation audit: {imputed} of {total} requested "
+                f"observations carried an imputed flag. Source: {src_name}.")
+        return text, computed, {
+            "observations": [series_dict_row(r) for r in audit_rows],
+            "imputation_audit": {"imputed": imputed, "total": total,
+                                 "scoped_to": {"categories": cats,
+                                               "period_start": p_start,
+                                               "period_end": p_end}},
+            "calculations": ["quarter = simple mean of monthly YoY inflation; flags audited only on requested rows"],
+        }
+
+    return None
 
 
 def _external_attempt_run(session, parsed, context, topic: str, reason: str,
@@ -256,7 +602,7 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
             "plan": plan.model_dump(), "evidence_bundle": {"context": _ctx(session, plan)}}
 
     # 1) methodology needs no data
-    if plan.intent == "METHODOLOGY":
+    if plan.intent == "METHODOLOGY" and not parsed.analysis:
         text = ("CPI inflation (YoY) = 100 × (index_t / index_{t−12} − 1), using the CPI "
                 "index with base 2024=100. The published inflation figure is the year-on-year "
                 "rate; month-on-month change is the difference between consecutive index values. "
@@ -406,7 +752,7 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
                                     "claim_validation": {"valid": True, "issues": []}}}
 
     # forecast: no validated forecasting support in this slice
-    if plan.intent == "PREDICTION":
+    if plan.intent == "PREDICTION" and not parsed.analysis:
         return {**base, "status": "ABSTAIN",
                 "answer": "I cannot produce a supported forecast: no validated forecasting "
                           "model is configured for this series in this system, and extrapolation "
@@ -414,7 +760,7 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
                 "evidence_bundle": {**base["evidence_bundle"], "reason": "unsupported_forecast"}}
 
     # 4) data-quality / availability
-    if plan.intent == "DATA_QUALITY":
+    if plan.intent == "DATA_QUALITY" and not parsed.analysis:
         periods = []
         if parsed.period_start:
             # all loaded periods in window (or full coverage)
@@ -439,7 +785,7 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
                 "evidence_bundle": {**base["evidence_bundle"],
                                     "release_statuses": {"provisional": prov, "final": fin},
                                     "claim_validation": vals}}
-    if plan.intent == "AVAILABILITY":
+    if plan.intent == "AVAILABILITY" and not parsed.analysis:
         cpi = next((c for c in cat if c["dataset_code"] == DS), {})
         tr.add("layer1", "catalogue", "Dataset catalogue inspected",
                detail={"dataset": DS, "datasets_in_catalogue": len(cat),
@@ -455,7 +801,7 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
                                     "claim_validation": validate_claims(text, [], [])}}
 
     # 4b) hierarchy questions over the classification/ontology graph
-    if plan.intent == "HIERARCHY":
+    if plan.intent == "HIERARCHY" and not parsed.analysis:
         nodes_h = category_hierarchy(session)
         by_code = {n["code"]: n for n in nodes_h}
         code = parsed.category_code
@@ -510,7 +856,14 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
             rows = [r for r in rows if parsed.period_start <= r["period_code"] <= (parsed.period_end or "9999-99")]
         return rows
 
-    if plan.intent == "LOOKUP":
+    _special = None
+    if parsed.analysis:
+        _special = _special_analysis_answer(
+            session, parsed, cat, DS, ind, list(_nodes.values()), cat_name, label,
+            unit_label, sec_f, src_name)
+    if _special is not None:
+        answer, computed, bundle_extra = _special
+    elif plan.intent == "LOOKUP":
         obs = find_observation(session, dataset_code=DS, indicator_code=ind,
                                geography_code=geo, period_code=parsed.period_code or parsed.period_end or "",
                                category_code=parsed.category_code or "GEN", sector=sec_f)
@@ -925,7 +1278,7 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
 
     # plain-language explanation (deterministic; LLM phrasing is optional/env-gated)
     plain_text = ""
-    if plan.intent in ("LOOKUP", "TREND") and bundle_extra.get("observations"):
+    if plan.intent in ("LOOKUP", "TREND") and bundle_extra.get("observations") and not parsed.analysis:
         from thoth.layer3.explain import explain_indicator
         _o0 = bundle_extra["observations"][0]
         plain_text, _extra_nums = explain_indicator(

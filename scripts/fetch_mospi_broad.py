@@ -1,10 +1,10 @@
 """Fetch broad MoSPI CPI coverage into a resumable on-disk cache.
 
-Slices: all 37 geographies (state_code 1..37) x Combined x Jan2025-Oct2026,
-plus All India x Rural/Urban. Each slice is the full paged API response
-(division/group/class/sub-class/item rows), cached as
-data/cache/{state}_{sector}_{year}_{month:02d}.json — re-runs skip cached
-slices. Ingest afterwards with scripts/ingest_broad.py.
+Slices: all 37 geographies (state_code 1..37) x all 3 sectors
+(Rural/Urban/Combined) x Jan2025-Oct2026 (2442 slices). Each slice is the
+full paged API response (division/group/class/sub-class/item rows), cached
+as data/cache/{state}_{sector}_{year}_{month:02d}.json — re-runs skip
+cached slices. Ingest afterwards with scripts/ingest_broad.py.
 """
 from __future__ import annotations
 
@@ -19,10 +19,8 @@ import urllib.request
 API = "https://api.mospi.gov.in/api/cpi/getCPIData"
 CACHE = pathlib.Path("data/cache")
 MONTHS = [(2025, m) for m in range(1, 13)] + [(2026, m) for m in range(1, 11)]
-SLICES = (
-    [(s, 3, y, m) for s in range(1, 38) for (y, m) in MONTHS]
-    + [(1, sec, y, m) for sec in (1, 2) for (y, m) in MONTHS]
-)
+SLICES = [(s, sec, y, m) for s in range(1, 38) for sec in (1, 2, 3)
+          for (y, m) in MONTHS]
 
 
 def fetch_slice(args):

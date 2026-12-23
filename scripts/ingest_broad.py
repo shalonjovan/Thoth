@@ -13,13 +13,14 @@ from thoth.layer1.ingestion import IngestionService
 from thoth.registry.spec import load_specs
 
 MONTHS = [(2025, m) for m in range(1, 13)] + [(2026, m) for m in range(1, 11)]
+GROUPS = [(s, sec) for s in range(1, 38) for sec in (1, 2, 3)]
 
 
 def main():
     spec = {s.dataset_code: s for s in load_specs("configs/sources")}["mospi_cpi"]
     session = session_factory()()
     svc = IngestionService(session, raw_dir="data/raw")
-    groups = [(s, 3) for s in range(1, 38)] + [(1, 1), (1, 2)]
+    groups = GROUPS
     conn = MospiCpiConnector(cache_dir="data/cache")
     for (state, sector) in groups:
         slices = [(state, sector, y, m) for (y, m) in MONTHS]

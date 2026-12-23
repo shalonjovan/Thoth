@@ -66,7 +66,7 @@ Default store is SQLite (`thoth.db`); set `THOTH_DATABASE_URL` for PostgreSQL.
 ## Full backfill (operator, not needed for the check values)
 
 ```bash
-python -m thoth.layer1.cli ingest-live --broad   # CPI: all 37 geographies × Combined + All India Rural/Urban
+python -m thoth.layer1.cli ingest-live --broad   # CPI: all 37 geographies × all 3 sectors
 python -m thoth.evals.runner                     # golden-set evaluation
 ```
 
