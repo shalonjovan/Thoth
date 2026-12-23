@@ -8,12 +8,13 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from thoth.canonical.store import release_precedes
 from thoth.canonical.models import (
-    ClassificationNode, Dataset, DatasetRelease, Indicator, Observation,
-    PublicationState, TimePeriod, Unit,
+    ClassificationNode, Dataset, DatasetRelease, Indicator, IngestionRun,
+    Observation, PublicationState, TimePeriod, Unit,
 )
 
 
@@ -21,25 +22,17 @@ def _filtered(session: Session, *, dataset_code, indicator_code, geography_code,
               category_code=None, period_codes=None):
     """Observations for one logical slice across all releases, newest first."""
     q = (
-        select(Observation, DatasetRelease.publication_date, TimePeriod.code)
+        select(Observation, DatasetRelease, TimePeriod.code, IngestionRun.started_at)
         .join(Indicator, Observation.indicator_id == Indicator.indicator_id)
         .join(DatasetRelease, Observation.release_id == DatasetRelease.release_id)
         .join(Dataset, DatasetRelease.dataset_id == Dataset.dataset_id)
         .join(TimePeriod, Observation.period_id == TimePeriod.period_id)
+        .outerjoin(IngestionRun, DatasetRelease.ingestion_run_id == IngestionRun.run_id)
         .where(
             Dataset.code == dataset_code,
             Indicator.code == indicator_code,
             Observation.geography_id == geography_code,
             DatasetRelease.state.in_([PublicationState.published, PublicationState.approved]),
-        )
-        .order_by(
-            # Pinned assignment golden fixture is the canonical view for the
-            # keys it covers (brief §4.3: never silently replace it with a
-            # later refresh); live releases cover everything else and remain
-            # preserved as revisions.
-            case((DatasetRelease.source_release_id.like("golden:%"), 1),
-                 else_=0).desc(),
-            DatasetRelease.publication_date.desc(),
         )
     )
     if category_code is not None:
@@ -50,16 +43,23 @@ def _filtered(session: Session, *, dataset_code, indicator_code, geography_code,
 
 
 def _latest_per_key(rows):
-    """rows: (obs, pub_date, period_code) newest-first -> one obs per logical key."""
+    """Choose one current observation per logical key across release vintages."""
     best: dict[tuple, tuple] = {}
+    releases_by_id = {
+        release.release_id: release
+        for _, release, _, _ in rows
+    }
     import json as _json
-    for obs, pub, pcode in rows:
+    for obs, release, pcode, started_at in rows:
         key = (pcode, obs.category_code,
                tuple(sorted((k, _json.dumps(v, sort_keys=True, default=str))
-                            for k, v in (obs.dimensions or {}).items())))
-        if key not in best:
-            best[key] = (obs, pcode)
-    return list(best.values())
+                             for k, v in (obs.dimensions or {}).items())))
+        incumbent = best.get(key)
+        if incumbent is None or release_precedes(
+            release, started_at, incumbent[2], incumbent[3], releases_by_id
+        ):
+            best[key] = (obs, pcode, release, started_at)
+    return [(row[0], row[1]) for row in best.values()]
 
 
 def catalogue(session: Session) -> list[dict]:

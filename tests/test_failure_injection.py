@@ -49,9 +49,9 @@ def test_access_denied_status():
 def test_claim_validator_blocks_causal_wording_for_hypothesis_edge():
     gev = [{"relation_type": "INFLUENCES", "evidence_status": "CAUSAL_HYPOTHESIS",
             "causal_claim_allowed": False}]
-    v = validate_claims("Food inflation rose due to rainfall effects.", gev, [8.51])
+    v = validate_claims("Food inflation rose due to rainfall effects.", gev, [4.21])
     assert v["valid"] is False  # hypothesis edge can never license 'due to'
-    v2 = validate_claims("Food inflation was 8.51% in October 2026.", gev, [8.51])
+    v2 = validate_claims("Food inflation was 4.21% in April 2038.", gev, [4.21])
     assert v2["valid"] is True
 
 

@@ -1,5 +1,9 @@
 # AI-First Statistical Intelligence Platform (Thoth) Implementation Plan
 
+> Historical plan, superseded for current CPI behavior and evaluation by
+> `2026-12-23-data-derived-cpi-system.md`. Its snapshot figures and fixture
+> requirements describe past work, not current runtime requirements.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the complete 3-layer working slice in `AI_First_Statistical_Intelligence_Platform_COMPLETE_CONTEXT.md` in this repo (`thoth`): Layer 1 generic data foundation (MoSPI CPI anchor + 1 complementary dataset), Layer 2 semantic intelligence (ontology A + causal evidence B + unified KG C), Layer 3 IR (understand → plan → retrieve/calculate → graph-reason → validate/answer), FastAPI + minimal UI, golden evals, per-phase commits.

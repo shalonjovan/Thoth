@@ -16,7 +16,7 @@ def session():
     factory = session_factory("sqlite://")
     s = factory()
     ingest_all(s, live=False)
-    from thoth.evals.runner import seed_recorded_tn_imd
+    from tests.support.recorded_data import seed_recorded_tn_imd
     seed_recorded_tn_imd(s)
     yield s
     s.close()

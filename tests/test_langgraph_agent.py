@@ -1,7 +1,7 @@
 """LangGraph engine tests: StateGraph routing, engine selection, fallback."""
 import pytest
 
-from tests.test_agent import FakeClient, Q, session  # noqa: F401  (session fixture)
+from tests.test_agent import FakeClient, Q, _recorded_answer_value, session  # noqa: F401  (session fixture)
 from thoth.layer3.agent import make_orchestrator
 from thoth.layer3.answer import ask
 
@@ -10,7 +10,7 @@ def test_langgraph_engine_explicit(session):
     fake = FakeClient()
     r = ask(session, Q, {"agent": True, "_agent_client": fake, "agent_engine": "langgraph"})
     assert r["status"] == "ANSWERED"
-    assert r["answer"].startswith("In Tamil Nadu, CPI inflation was 7.29%")
+    assert r["answer"].startswith(f"In Tamil Nadu, CPI inflation was {_recorded_answer_value(session)}%")
     steps = [t["step"] for t in r["evidence_bundle"]["agent_trace"]]
     assert "evaluate" in steps
 
@@ -19,7 +19,7 @@ def test_custom_engine_still_works(session):
     fake = FakeClient()
     r = ask(session, Q, {"agent": True, "_agent_client": fake, "agent_engine": "custom"})
     assert r["status"] == "ANSWERED"
-    assert r["answer"].startswith("In Tamil Nadu, CPI inflation was 7.29%")
+    assert r["answer"].startswith(f"In Tamil Nadu, CPI inflation was {_recorded_answer_value(session)}%")
 
 
 def test_make_orchestrator_engine_selection(monkeypatch):
@@ -67,7 +67,7 @@ def test_langgraph_agent_trace_evaluator_rejection_keeps_rewrite_output(session)
     assert "accept" not in steps
     assert steps[-2:] == ["evaluate", "evaluate_fallback"]
     by_step = {s["step"]: s for s in trace}
-    assert "7.29%" in by_step["answer"]["detail"]["text"]
+    assert f'{_recorded_answer_value(session)}%' in by_step["answer"]["detail"]["text"]
     assert "evaluator rejected" in by_step["evaluate_fallback"]["detail"]
 
 
@@ -101,7 +101,7 @@ def test_chat_model_wraps_sandbase_client(monkeypatch):
     def transport(payload):
         assert payload["model"] == "deepseek/deepseek-v4.1-flash-1214:free"
         assert "reasoning" not in payload
-        return {"choices": [{"message": {"content": "ok-7.29",
+        return {"choices": [{"message": {"content": "ok-4.21",
                                          "reasoning_details": [{"type": "x"}]}}]}
 
     client = SandbaseClient(api_key="test", transport=transport)
@@ -110,7 +110,7 @@ def test_chat_model_wraps_sandbase_client(monkeypatch):
     model = SandbaseChatModel(client=client)
     from langchain_core.messages import HumanMessage
     out = model.invoke([HumanMessage(content="hi")])
-    assert out.content == "ok-7.29"
+    assert out.content == "ok-4.21"
     assert out.additional_kwargs.get("reasoning_details")
 
 

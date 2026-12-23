@@ -8,8 +8,9 @@ import pytest
 import thoth.layer2.graph.models  # noqa: F401
 import thoth.layer2.ontology.models  # noqa: F401
 from thoth.canonical.store import session_factory
-from thoth.layer1.catalogue import catalogue
+from thoth.layer1.catalogue import catalogue, category_hierarchy
 from thoth.layer1.cli import ingest_all
+from thoth.layer3 import answer as answer_module
 from thoth.layer3.agent import UnderstandAgent
 from thoth.layer3.planning import plan_query
 from thoth.layer3.understanding import parse_question
@@ -39,29 +40,67 @@ def _parse(session, question, payload):
     return UnderstandAgent(client).parse(session, question, {}), client
 
 
-def test_llm_supplied_analysis_and_parameters_accepted(session):
+def test_llm_cannot_inject_analysis_routing(session):
     q = "Which states ranked highest for CPI inflation in September 2026?"
-    assert parse_question(q).analysis is None
+    deterministic = parse_question(q)
+    assert deterministic.analysis is None
+    assert deterministic.statistical_request.operation == "rank"
     (parsed, detail), _ = _parse(session, q, {
         "intent": "LOOKUP", "analysis": "top_n_ranking", "top_n": 5,
-        "category_code": "GEN", "geography_code": "ALL_INDIA",
-        "sector": "Combined", "period_code": "2026-09",
+        "geography_code": "ALL_INDIA", "sector": "Combined", "period_code": "2026-09",
         "period_start": "2026-09", "period_end": "2026-09",
         "measurement": "YOY_INFLATION",
     })
-    assert parsed.analysis == "top_n_ranking" and parsed.top_n == 5
-    assert parsed.category_code == "GEN" and parsed.period_code == "2026-09"
+    assert parsed.analysis is None
+    assert parsed.statistical_request.operation == "rank"
+    assert any("analysis top_n_ranking rejected" in note for note in detail["notes"])
 
-    q2 = "Which items under Food and beverages in Urban were high in July 2026?"
-    assert parse_question(q2).analysis is None
-    (parsed2, _), _ = _parse(session, q2, {
-        "analysis": "leaf_item_threshold", "threshold": 10,
-        "level_filter": "item", "category_code": "01", "sector": "Urban",
-        "period_code": "2026-07", "measurement": "YOY_INFLATION",
-    })
-    assert parsed2.analysis == "leaf_item_threshold"
-    assert parsed2.threshold == 10.0 and parsed2.level_filter == "item"
-    assert parsed2.category_code == "01" and parsed2.sector == "Urban"
+
+def test_colloquial_category_names_resolve_through_loaded_hierarchy(session):
+    question = "What was eating out inflation?"
+    parsed = parse_question(question)
+    nodes = category_hierarchy(session)
+    expected = next(
+        node["code"] for node in nodes
+        if "restaurants and accommodation services" in node["name"].lower()
+    )
+
+    assert parsed.category_code is None
+    assert answer_module._resolve_category(session, question, parsed) == expected
+
+
+def test_multiple_category_aliases_resolve_to_loaded_codes(session):
+    question = "Show eating out and fuel inflation."
+    parsed = parse_question(question)
+    nodes = category_hierarchy(session)
+    expected = [
+        next(node["code"] for node in nodes
+             if "restaurants and accommodation services" in node["name"].lower()),
+        next(node["code"] for node in nodes
+             if "electricity, gas and other fuels" in node["name"].lower()),
+    ]
+
+    resolver = getattr(answer_module, "_resolve_category_codes", None)
+    assert callable(resolver)
+    assert resolver(session, question, parsed) == expected
+
+
+def test_default_category_is_selected_from_loaded_aggregate_nodes(session):
+    nodes = category_hierarchy(session)
+    present = set(
+        answer_module.dataset_categories(
+            session, "mospi_cpi", "CPI_INDEX", "ALL_INDIA")
+    )
+    expected = [
+        node["code"] for node in nodes
+        if node["code"] in present and node["level"] == "aggregate"
+    ]
+
+    resolver = getattr(answer_module, "_default_category_code", None)
+    assert callable(resolver)
+    assert resolver(session, "mospi_cpi", "CPI_INDEX", "ALL_INDIA") == (
+        expected[0] if len(expected) == 1 else None
+    )
 
 
 def test_llm_category_codes_names_and_multi_lists_validated(session):
@@ -163,8 +202,9 @@ def test_deterministic_analysis_ownership_is_preserved(session):
     })
     assert parsed.analysis == "core_inflation"
     assert parsed.intent == deterministic.intent
-    assert parsed.category_code == deterministic.category_code
-    assert parsed.category_codes == deterministic.category_codes
+    assert parsed.category_code == answer_module._resolve_category(session, q, deterministic)
+    assert parsed.category_codes == answer_module._resolve_category_codes(
+        session, q, deterministic)
     assert parsed.geography_codes == deterministic.geography_codes
     assert parsed.top_n is None and parsed.threshold is None
     assert parsed.level_filter is None
@@ -240,14 +280,15 @@ def test_llm_threshold_analysis_requires_threshold(session):
 def test_llm_cannot_override_confidently_parsed_category(session):
     q = "What was eating out inflation in September 2026?"
     det = parse_question(q)
-    assert det.category_code == "11"
+    assert det.category_code is None
+    expected = answer_module._resolve_category(session, q, det)
     (parsed, detail), _ = _parse(session, q, {
         "category_code": "02", "category_codes": ["02"],
         "period_code": "2026-09", "measurement": "YOY_INFLATION",
     })
-    assert parsed.category_code == "11"
-    assert parsed.category_name == det.category_name
-    assert parsed.category_codes == det.category_codes
+    assert parsed.category_code == expected
+    assert parsed.category_name
+    assert parsed.category_codes == [expected]
     assert any("category_code 02 rejected" in n for n in detail["notes"])
 
 

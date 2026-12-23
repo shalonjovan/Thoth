@@ -10,5 +10,3 @@ MONTH_NAMES = ["January", "February", "March", "April", "May", "June",
                "July", "August", "September", "October", "November", "December"]
 MONTH_TO_NUM = {m.lower(): i + 1 for i, m in enumerate(MONTH_NAMES)}
 MONTH_TO_NUM["sept"] = 9
-
-NEXT_RELEASE_DUE = "14 Dec 2026"

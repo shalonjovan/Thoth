@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import os
-from datetime import date
+from datetime import date, datetime, timezone
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from .models import Base, DatasetRelease, Observation, PublicationState
+from .models import (
+    Base,
+    DatasetRelease,
+    IngestionRun,
+    Observation,
+    PublicationState,
+)
 
 DEFAULT_URL = "sqlite:///./thoth.db"
 
@@ -54,31 +60,92 @@ def as_of_release_ids(session: Session, as_of: date) -> list[str]:
     return [r.release_id for r in rows]
 
 
+def _run_time_key(value: datetime | None) -> datetime:
+    if value is None:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _is_revision_descendant(
+    candidate_id: str,
+    ancestor_id: str,
+    releases_by_id: dict[str, DatasetRelease],
+) -> bool:
+    current = releases_by_id.get(candidate_id)
+    visited = set()
+    while current is not None and current.revision_of:
+        parent_id = current.revision_of
+        if parent_id == ancestor_id:
+            return True
+        if parent_id in visited:
+            return False
+        visited.add(parent_id)
+        current = releases_by_id.get(parent_id)
+    return False
+
+
+def release_precedes(
+    candidate: DatasetRelease,
+    candidate_started_at: datetime | None,
+    incumbent: DatasetRelease,
+    incumbent_started_at: datetime | None,
+    releases_by_id: dict[str, DatasetRelease],
+) -> bool:
+    """Whether `candidate` is the preferred current version over `incumbent`.
+
+    Explicit revision ancestry takes precedence over publication timestamps.
+    Unrelated releases are ranked by publication date, ingestion time, then a
+    stable release identifier.
+    """
+    if candidate.release_id == incumbent.release_id:
+        return False
+    if _is_revision_descendant(candidate.release_id, incumbent.release_id, releases_by_id):
+        return True
+    if _is_revision_descendant(incumbent.release_id, candidate.release_id, releases_by_id):
+        return False
+
+    candidate_rank = (
+        candidate.publication_date or date.min,
+        _run_time_key(candidate_started_at),
+        candidate.release_id,
+    )
+    incumbent_rank = (
+        incumbent.publication_date or date.min,
+        _run_time_key(incumbent_started_at),
+        incumbent.release_id,
+    )
+    return candidate_rank > incumbent_rank
+
+
 def latest_observations(session: Session, *, dataset_code: str | None = None) -> list[Observation]:
     """Current view: for each logical key, the observation from the newest
     published release covering it. Revisions supersede, never erase."""
     from .models import Dataset
 
-    q = select(Observation, DatasetRelease)
+    q = select(Observation, DatasetRelease, IngestionRun.started_at)
     if dataset_code:
         q = q.join(DatasetRelease, Observation.release_id == DatasetRelease.release_id).join(
             Dataset, DatasetRelease.dataset_id == Dataset.dataset_id
         ).where(Dataset.code == dataset_code)
     else:
         q = q.join(DatasetRelease, Observation.release_id == DatasetRelease.release_id)
+    q = q.outerjoin(IngestionRun, DatasetRelease.ingestion_run_id == IngestionRun.run_id)
     rows = session.execute(q).all()
-    best: dict[tuple, Observation] = {}
-    rank: dict[tuple, tuple] = {}
-    for obs, rel in rows:
+    releases = session.scalars(select(DatasetRelease)).all()
+    releases_by_id = {release.release_id: release for release in releases}
+    best: dict[tuple, tuple[Observation, DatasetRelease, datetime | None]] = {}
+    for obs, rel, started_at in rows:
         if rel.state not in (PublicationState.published, PublicationState.approved):
             continue  # staged/quarantined releases are not in the current view until approved
         import json as _json
         key = (obs.indicator_id, obs.geography_id, obs.period_id, obs.category_code,
                tuple(sorted((k, _json.dumps(v, sort_keys=True, default=str))
                             for k, v in (obs.dimensions or {}).items())))
-        r = (1 if (rel.source_release_id or "").startswith("golden:") else 0,
-             rel.publication_date or date.min, rel.release_status.value == "final")
-        if key not in rank or r >= rank[key]:
-            rank[key] = r
-            best[key] = obs
-    return list(best.values())
+        incumbent = best.get(key)
+        if incumbent is None or release_precedes(
+            rel, started_at, incumbent[1], incumbent[2], releases_by_id
+        ):
+            best[key] = (obs, rel, started_at)
+    return [row[0] for row in best.values()]

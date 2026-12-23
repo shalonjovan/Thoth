@@ -48,27 +48,21 @@ instead of guessing.
   CPI does not publish) is stored separately from official data and cited
   only as a corroborated estimate when ≥3 independent domains agree.
 
-## 2. Must-pass gates (PDF §4) — verified 16 Dec 2026
+## 2. Current data and release behavior
 
-| Gate | Result | Evidence |
-|---|---|---|
-| Runs from README < 15 min | **Pass — 230 s** | Fresh `git clone` → cold `docker compose build --no-cache` (83 s) → `up` → `/ready` 200 at t=230 s including first-start golden-fixture load, live anchor ingest and graph build. |
-| Four check values reproduced | **Pass — 4/4** | All India Oct-2026 110.05/6.09 % (provisional); Sep-2026 109.49/5.54 % (final); Food & beverages Oct-2026 112.78/8.51 %; Tamil Nadu Oct-2026 111.01/7.29 %. Verified live on a fresh clone and on the main deployment. The assignment fixture is pinned as a `golden:` release (as on 3 Dec 2026); when the live API later revised the Oct-2026 index to 110.06 (16 Dec 2026), both versions were preserved and the answer showed the fixture value with an explicit source-revision note. |
-| No secrets committed | **Pass** | Tracked-file scan: no key patterns, no `.env`/DB/key files. `.gitignore` covers secrets, local DBs, raw data. All credentials are env/.env-only and hot-swappable. |
-
-One-command setup (README): `THOTH_POSTGRES_PASSWORD=<local-dev> docker compose up --build -d`
-then `curl localhost:8000/ready`. A pip/uvicorn path and full-backfill
-commands (`ingest-live --broad` = all 37 CPI geographies) are documented
-in the README; the bootstrap loads the anchor slice set (All India +
-Tamil Nadu × Combined) so startup stays bounded.
+One-command setup and broad-ingest commands are documented in the README.
+Answers use loaded observations, rather than a pinned assignment release.
+Explicit revision descendants supersede their ancestors; unrelated published
+releases are ranked by publication date, ingestion time, and stable ID.
+Historical vintages remain queryable.
 
 ## 3. Evaluation results
 
-- **Unit/integration suite:** 154 passed, 1 skipped (`PYTHONPATH=src pytest -q`).
-- **Golden set** (`evals/golden_questions.json`, 32 questions incl. the
-  four assignment benchmarks): **32/32 deterministic** — must-pass 4/4,
-  factual 4/4, trend 4/4, hierarchy 4/4, quality 2/2, refusal 3/3,
-  ambiguity 2/2, causal 7/7, complementary 2/2 (`evals/latest_results.json`).
+- Run `.venv/bin/pytest -q` for the current unit/integration result.
+- The question-only evaluation set is `evals/questions.json`. The runner
+  validates evidence against a broad existing store, selected by
+  `THOTH_BENCHMARK_DATABASE_URL` or the local `thoth.db`. It does not seed
+  benchmark-specific rows or retain fixed expected answers.
 - **Guardrails demonstrated:** refuses CPI for unloaded geography/months
   instead of inventing values; reports today's CPI index as an index
   (not a ₹ price) when asked for prices; never lets a causal hypothesis
@@ -85,15 +79,8 @@ Tamil Nadu × Combined) so startup stays bounded.
   All-India-only fetching silently misses state check values (this bug
   was found by the fresh-clone gate and fixed — Tamil Nadu is
   `state_code=31`).
-- Oct-2026 is provisional until the 14 Dec 2026 release; the catalogue
-  derives provisional periods from release vintages, not a hard-coded
-  calendar, and answers say so.
-- The live MoSPI API revised the Oct-2026 All India Combined index from
-  110.05 to 110.06 between 9 and 16 Dec 2026 (inflation unchanged at
-  6.09 %). Per the brief, the 3-Dec-2026 values are pinned as the golden
-  fixture release and the live source version is stored as a linked
-  revision (`revision_of`); answers reproduce 110.05 and explicitly cite
-  the 110.06 live revision instead of silently swapping the value.
+- Release status is derived from loaded release metadata. When a future
+  release schedule is not loaded, the platform reports it as unavailable.
 - IMD coverage is uneven by source: NWIC packages cover most states;
   Lakshadweep/J&K use official IMD Pune subdivision series; Andaman's
   historical series exists only as a labelled gridded areal estimate

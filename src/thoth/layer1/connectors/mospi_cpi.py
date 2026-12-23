@@ -4,11 +4,8 @@ Mirrors the verified paging behaviour of ontology/ingest/load_mospi_cpi.py:
 GET https://api.mospi.gov.in/api/cpi/getCPIData with base_year/series/year/
 month_code/state_code/sector_code, limit=100, meta_data.totalPages paging.
 
-Two modes:
-- live=True: fetch from the API (opt-in; needs network).
-- live=True (production default): fetch from the MoSPI API.
-  live=False (explicit, tests only): read the recorded API fixture
-  (tests/fixtures/mospi_cpi_fixture.json, recorded live 2026-12-09).
+Live mode fetches requested/current slices from the API. Offline mode reads a
+recorded source snapshot for connector and ingestion smoke tests.
 """
 from __future__ import annotations
 
@@ -17,34 +14,105 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import date
 from pathlib import Path
 
 from .base import Connector, FetchResult, FetchStatus
 
 from thoth.canonical.constants import MONTH_NAMES as _MN
-from thoth.canonical.geographies import BY_NAME as GEO_CODES
+from thoth.canonical.geographies import BY_CODE, BY_NAME as GEO_CODES, GEOGRAPHIES
 
 MONTHS = {m: i + 1 for i, m in enumerate(_MN)}
 
-# Live slice coverage. The assignment check values (3 Dec 2026) include
-# Tamil Nadu (state_code 31), so a live ingest of All India alone cannot
-# reproduce them — the anchor set is the minimum live-complete set.
-ANCHOR_MONTHS = [(2025, m) for m in range(1, 13)] + [(2026, m) for m in range(1, 11)]
-ANCHOR_STATES = (1, 31)  # 1 = All India, 31 = Tamil Nadu (verified vs fixture/API)
+def _previous_month(today: date) -> str:
+    year, month = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
+    return f"{year:04d}-{month:02d}"
 
 
-def live_slices(broad: bool = False) -> list[tuple]:
-    """(state_code, sector_code, year, month_code) slices for a live fetch.
+def _next_month(period: str) -> str:
+    year, month = _parse_period(period)
+    year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return f"{year:04d}-{month:02d}"
 
-    anchor (default): All India + Tamil Nadu x Combined x Jan2025-Oct2026
-    (44 slices, reproduces all four assignment check values live).
-    broad: all 37 geographies x all 3 sectors (Rural/Urban/Combined) x
-    Jan2025-Oct2026 (2442 slices; state-level sector benchmarks need it).
+
+def _parse_period(period: str) -> tuple[int, int]:
+    try:
+        year_text, month_text = period.split("-", 1)
+        year, month = int(year_text), int(month_text)
+        if year < 1 or month not in range(1, 13):
+            raise ValueError
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError(f"period must use YYYY-MM format: {period!r}") from exc
+    return year, month
+
+
+def _period_range(start_period: str, end_period: str) -> list[tuple[int, int]]:
+    year, month = _parse_period(start_period)
+    end_year, end_month = _parse_period(end_period)
+    if (year, month) > (end_year, end_month):
+        return []
+    periods = []
+    while (year, month) <= (end_year, end_month):
+        periods.append((year, month))
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return periods
+
+
+def live_slices(
+    spec,
+    broad: bool = False,
+    *,
+    geography_codes: list[str] | None = None,
+    sector_names: list[str] | None = None,
+    start_period: str | None = None,
+    end_period: str | None = None,
+    coverage_end: str | None = None,
+    today: date | None = None,
+) -> list[tuple[int, int, int, int]]:
+    """Build API slices from source metadata and caller/data-derived coverage.
+
+    By default, fetch the latest completed month. Pass `coverage_end` to
+    continue an existing store, or explicit period bounds for a backfill.
+    Geography and sector identifiers come from the canonical geography registry
+    and source specification rather than a benchmark-specific anchor set.
     """
-    if broad:
-        return [(s, sec, y, m) for s in range(1, 38) for sec in (1, 2, 3)
-                for (y, m) in ANCHOR_MONTHS]
-    return [(st, 3, y, m) for st in ANCHOR_STATES for (y, m) in ANCHOR_MONTHS]
+    today = today or date.today()
+    end_period = end_period or _previous_month(today)
+    if start_period is None:
+        start_period = _next_month(coverage_end) if coverage_end else end_period
+    periods = _period_range(start_period, end_period)
+    if not periods:
+        return []
+
+    if geography_codes is None:
+        selected_geographies = (
+            GEOGRAPHIES
+            if broad
+            else [row for row in GEOGRAPHIES if row[3] == "country"]
+        )
+    else:
+        unknown = set(geography_codes) - set(BY_CODE)
+        if unknown:
+            raise ValueError(f"unknown canonical geography codes: {sorted(unknown)}")
+        selected_geographies = [
+            (BY_CODE[code][0], code, code, BY_CODE[code][2])
+            for code in geography_codes
+        ]
+
+    source_sectors = (getattr(spec, "source_dimensions", {}) or {}).get("sector", {})
+    if sector_names is None:
+        default_sector = (getattr(spec, "default_source_dimensions", {}) or {}).get("sector")
+        sector_names = list(source_sectors) if broad or not default_sector else [default_sector]
+    unknown_sectors = set(sector_names) - set(source_sectors)
+    if unknown_sectors:
+        raise ValueError(f"unknown source sector names: {sorted(unknown_sectors)}")
+
+    return [
+        (state_code, int(source_sectors[sector_name]), year, month)
+        for state_code, _, _, _ in selected_geographies
+        for sector_name in sector_names
+        for year, month in periods
+    ]
 
 
 class _PartialLoad(Exception):
@@ -154,7 +222,7 @@ class MospiCpiConnector(Connector):
         params = params or {}
         try:
             if self.cache_dir is not None:
-                slices = params.get("slices") or []
+                slices = params.get("slices") if params.get("slices") is not None else []
                 raw_rows, payloads = [], []
                 for (st, sec, y, m) in slices:
                     cf = self.cache_dir / f"{st}_{sec}_{y}_{m:02d}.json"
@@ -167,7 +235,19 @@ class MospiCpiConnector(Connector):
                 payload = b"\n".join(payloads)
                 source_url = f"cache:{self.cache_dir}"
             elif self.live:
-                slices = params.get("slices") or live_slices(broad=bool(params.get("broad")))
+                slices = (
+                    params["slices"]
+                    if params.get("slices") is not None
+                    else live_slices(
+                        spec,
+                        broad=bool(params.get("broad")),
+                        geography_codes=params.get("geography_codes"),
+                        sector_names=params.get("sector_names"),
+                        start_period=params.get("start_period"),
+                        end_period=params.get("end_period"),
+                        coverage_end=params.get("coverage_end"),
+                    )
+                )
                 workers = max(1, int(params.get("workers") or 4))
                 rows_by_slice: list[list] = [[] for _ in slices]
                 slice_errors: dict[int, str] = {}

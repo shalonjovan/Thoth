@@ -15,20 +15,17 @@ Local pip alternative:
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 python -m pytest -q
-python -m thoth.layer1.cli ingest-live --dataset mospi_cpi   # live CPI anchor (AI + TN, Combined)
-python -m thoth.evals.runner --compare                       # golden eval (treatment vs baseline)
+python -m thoth.layer1.cli ingest-live --dataset mospi_cpi   # live CPI ingest
+python -m thoth.evals.runner --questions evals/questions.json
 uvicorn thoth.api.app:app --port 8000                        # http://127.0.0.1:8000 (UI + /ask)
 ```
 
-Production bootstrap (`THOTH_BOOTSTRAP_MODE=live`, the Docker default) loads
-the pinned assignment golden fixture (recorded live snapshot, values as on
-3 Dec 2026) AND immediately live-ingests the current CPI anchor from
-eSankhyiki (All India + Tamil Nadu × Combined). If eSankhyiki has since
-revised a value, both vintages are kept: the pinned fixture remains the
-check value and the live source version is stored as a linked revision and
-cited in the answer. The live anchor is never replaced by fixture data —
-tests/evals use `live=False` explicitly. Full backfills
-(37-geography CPI via `--broad`, IMD, RBI) are operator-initiated.
+Production bootstrap (`THOTH_BOOTSTRAP_MODE=live`, the Docker default)
+ingests configured CPI slices from eSankhyiki. It preserves
+release vintages: an explicit revision supersedes its ancestor, while other
+published releases are ordered by publication date, ingestion time, and
+stable release ID. Full backfills (CPI via `--broad`, IMD, RBI) are
+operator-initiated.
 Default store: SQLite `thoth.db` locally, PostgreSQL under Docker; set
 `THOTH_DATABASE_URL` to switch. No LLM key is needed for any core path —
 set `THOTH_LLM_API_KEY` + `THOTH_LLM_MODEL` (+ optional `THOTH_LLM_BASE_URL`)
@@ -37,9 +34,9 @@ to enable optional phrasing of validated answers only.
 ## The two demo questions
 
 1. **Factual** — "What was the CPI index and inflation for All India,
-   Combined sector, in October 2026?" → index 110.05, inflation 6.09%,
-   release status **provisional**, with observation IDs in the evidence
-   bundle. (Assignment benchmarks verified live against eSankhyiki.)
+   Combined sector, in October 2026?" → current loaded observations and
+   release status, with observation IDs in the evidence bundle. If that
+   period has not been loaded, the system reports the gap.
 2. **Explanation** — "Why did food inflation increase between January 2026
    and June 2026, and which factors contributed?" (answer with
    `context={"measurement": "YOY_INFLATION"}` to resolve the YoY/MoM
@@ -64,15 +61,11 @@ the point of the exercise.
 
 ## Evaluation
 
-- Golden set: `evals/golden_questions.json` (32 cases: must-pass benchmarks,
-  factual, trend, hierarchy, quality, refusal, ambiguity, causal, complementary) —
-  adapted from `ontology/ingest/evaluate_sample_questions.py` + the causal
-  A/B set. Results: `evals/latest_results.json`.
-- Latest run: treatment (with graph) 32/32, baseline (no graph) 30/32;
-  paired exact McNemar p=0.5000 on 2 discordant pairs — **not**
-  statistically significant, exactly the interpretation discipline the
-  handbook demands (§35.2). This measures this slice, not the full
-  three-layer architecture.
+- Question inputs: `evals/questions.json`. Run
+  `python -m thoth.evals.runner --questions evals/questions.json`.
+- Evaluation uses a broad already-loaded store, either local `thoth.db` or
+  `THOTH_BENCHMARK_DATABASE_URL`; it does not seed a miniature substitute.
+  Evidence is checked against the current view of the loaded data.
 
 ## Failure behaviour (tested, §34)
 

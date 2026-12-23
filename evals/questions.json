@@ -1,0 +1,65 @@
+{
+  "version": "thoth-questions-v1",
+  "questions": [
+    {
+      "id": "q1",
+      "group": "semantic",
+      "question": "What was headline retail inflation across villages nationwide in September 2026?"
+    },
+    {
+      "id": "q2",
+      "group": "semantic",
+      "question": "Show the year-over-year price surge for kitchen staples like veggies and pulses in cities during August 2026."
+    },
+    {
+      "id": "q3",
+      "group": "weighted",
+      "question": "Calculate the core inflation rate (excluding food and fuel) at the national level for September 2026."
+    },
+    {
+      "id": "q4",
+      "group": "geography",
+      "question": "Which top 5 States or Union Territories recorded the highest Combined CPI (General) inflation rate in September 2026?"
+    },
+    {
+      "id": "q5",
+      "group": "geography",
+      "question": "List all States where the Rural CPI Index for 'Food and beverages' exceeded the 'All India' Rural index in August 2026."
+    },
+    {
+      "id": "q6",
+      "group": "dimensions",
+      "question": "For each Division under the 2024 Base Year, what is the difference between Urban and Rural inflation rates at the All-India level for September 2026?"
+    },
+    {
+      "id": "q7",
+      "group": "time-series",
+      "question": "Show the monthly Combined CPI (General) index values for Tamil Nadu from January through October 2026."
+    },
+    {
+      "id": "q8",
+      "group": "threshold",
+      "question": "Which specific Items under the 'Food and beverages' Division had an inflation rate above 10% in the Urban sector during July 2026?"
+    },
+    {
+      "id": "q9",
+      "group": "hierarchy",
+      "question": "How many distinct Sub Classes belong to each of the 12 Divisions in the Current Series (Base Year 2024)?"
+    },
+    {
+      "id": "q10",
+      "group": "time-series",
+      "question": "How has fuel inflation and its socioeconomic impact in Kerala been trending over the last 6 months (May to October 2026)?"
+    },
+    {
+      "id": "q11",
+      "group": "multi-dimension",
+      "question": "How did vegetable and spice inflation trend in Tamil Nadu and Karnataka during Q3 2026 (July–September), and what regional weather or mandi supply factors drove those movements?"
+    },
+    {
+      "id": "q12",
+      "group": "period-aggregate",
+      "question": "What was the Combined inflation rate for Division Code '01' ('Food and beverages') versus Division Code '02' ('Paan, tobacco and intoxicants') across the first three quarters (Q1–Q3) of 2026, and were any values flagged as imputed?"
+    }
+  ]
+}

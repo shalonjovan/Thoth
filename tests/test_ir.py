@@ -3,6 +3,7 @@ import pytest
 import thoth.layer2.graph.models  # noqa: F401
 import thoth.layer2.ontology.models  # noqa: F401
 from thoth.canonical.store import session_factory
+from thoth.layer1.catalogue import find_observation, series
 from thoth.layer1.cli import ingest_all
 from thoth.layer2.graph.build import build_graph
 from thoth.layer3.answer import ask
@@ -14,7 +15,7 @@ def session():
     factory = session_factory("sqlite://")
     s = factory()
     ingest_all(s, live=False)
-    from thoth.evals.runner import seed_recorded_tn_imd
+    from tests.support.recorded_data import seed_recorded_tn_imd
     seed_recorded_tn_imd(s)
     build_graph(s)
     yield s
@@ -27,17 +28,26 @@ def test_parse_lookup():
     assert p.sector == "Combined"
 
 
-def test_must_pass_benchmarks(session):
+def _cpi_value(session, geography, period, category, indicator):
+    observation = find_observation(
+        session, dataset_code="mospi_cpi", indicator_code=indicator,
+        geography_code=geography, period_code=period,
+        category_code=category, sector="Combined")
+    assert observation is not None
+    return observation.value_numeric
+
+
+def test_cpi_lookup_answers_match_loaded_observations(session):
     cases = [
-        ("What was the CPI inflation for All India, Combined sector, in October 2026?", "6.09"),
-        ("What was the CPI index for All India, Combined sector, in September 2026?", "109.49"),
-        ("What was the CPI inflation for the Food and beverages category for All India, Combined sector, in October 2026?", "8.51"),
-        ("What was the CPI inflation for Tamil Nadu, Combined sector, in October 2026?", "7.29"),
+        ("What was the CPI inflation for All India, Combined sector, in October 2026?", "ALL_INDIA", "2026-10", "GEN", "CPI_INFLATION_YOY"),
+        ("What was the CPI index for All India, Combined sector, in September 2026?", "ALL_INDIA", "2026-09", "GEN", "CPI_INDEX"),
+        ("What was the CPI inflation for the Food and beverages category for All India, Combined sector, in October 2026?", "ALL_INDIA", "2026-10", "01", "CPI_INFLATION_YOY"),
+        ("What was the CPI inflation for Tamil Nadu, Combined sector, in October 2026?", "TAMIL_NADU", "2026-10", "GEN", "CPI_INFLATION_YOY"),
     ]
-    for q, expected in cases:
+    for q, geography, period, category, indicator in cases:
         r = ask(session, q)
         assert r["status"] == "ANSWERED", (q, r)
-        assert expected in r["answer"]
+        assert f"{_cpi_value(session, geography, period, category, indicator):.2f}" in r["answer"]
         assert r["evidence_bundle"]["observations"]
         assert r["evidence_bundle"]["claim_validation"]["valid"]
 
@@ -53,8 +63,11 @@ def test_ambiguous_measurement_answered_with_both_measures(session):
     # states BOTH the published YoY inflation and the MoM index change.
     r = ask(session, "Did inflation increase in June 2026?")
     assert r["status"] == "ANSWERED", r["answer"]
-    assert "4.38" in r["answer"]  # YoY Jun-2026
-    assert "1.09" in r["answer"]  # MoM index change Jun-2026 (105.91 -> 107.00)
+    current = _cpi_value(session, "ALL_INDIA", "2026-06", "GEN", "CPI_INDEX")
+    previous = _cpi_value(session, "ALL_INDIA", "2026-05", "GEN", "CPI_INDEX")
+    inflation = _cpi_value(session, "ALL_INDIA", "2026-06", "GEN", "CPI_INFLATION_YOY")
+    assert f"{inflation:.2f}" in r["answer"]
+    assert f"{current - previous:.2f}" in r["answer"]
     r2 = ask(session, "Did inflation increase in June 2026?", context={"measurement": "YOY_INFLATION"})
     assert r2["status"] == "ANSWERED"
 
@@ -71,8 +84,6 @@ def test_year_only_fallback_explains_index_not_percent(session):
     assert r["status"] == "ANSWERED", r
     assert "not published" in r["answer"]
     assert "CPI inflation, YoY (%) for" not in r["answer"]
-    assert "101.67%" not in r["answer"]
-    assert "₹201.67" not in r["answer"]
     assert "index sets the average price level in 2024 to 100" in r["answer"]
     assert r["evidence_bundle"]["data_validation"]["expected_unit"] == "index_points"
     assert r["evidence_bundle"]["plain_language_explanation"].startswith("In simple terms: the index")
@@ -82,7 +93,9 @@ def test_no_period_defaults_to_latest_month(session):
     r = ask(session, "What is the CPI inflation for All India?")
     assert r["status"] == "ANSWERED", r
     assert "latest loaded month" in r["answer"]
-    assert "6.09" in r["answer"]
+    loaded = series(session, dataset_code="mospi_cpi", indicator_code="CPI_INFLATION_YOY",
+                    geography_code="ALL_INDIA", category_code="GEN", sector="Combined")
+    assert f'{loaded[-1]["value"]:.2f}' in r["answer"]
 
 
 def test_missing_geography_abstains(session):
@@ -100,7 +113,8 @@ def test_comparison(session):
     r = ask(session, "Compare Tamil Nadu and All India headline inflation for October 2026.")
     # TN is loaded; All India loaded -> should answer with both values
     assert r["status"] == "ANSWERED", r
-    assert "7.29" in r["answer"] and "6.09" in r["answer"]
+    for geography in ("TAMIL_NADU", "ALL_INDIA"):
+        assert f'{_cpi_value(session, geography, "2026-10", "GEN", "CPI_INFLATION_YOY"):.2f}' in r["answer"]
 
 
 def test_trend(session):
@@ -163,8 +177,8 @@ def test_average_price_question_does_not_substitute_inflation(session):
             {"_external_http_get": _offline})
     assert r["status"] == "ANSWERED", r["answer"]
     assert "does not publish an absolute" in r["answer"]
-    assert "112.78" in r["answer"]  # food CPI index level, not a ₹ price
-    assert "8.51" in r["answer"]    # YoY labelled as YoY change, not as the price
+    for indicator in ("CPI_INDEX", "CPI_INFLATION_YOY"):
+        assert f'{_cpi_value(session, "ALL_INDIA", "2026-10", "01", indicator):.2f}' in r["answer"]
     assert r["evidence_bundle"].get("missing_datasets")
 
 

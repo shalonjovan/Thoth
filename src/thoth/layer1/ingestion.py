@@ -15,6 +15,7 @@ from thoth.canonical.models import (
     Indicator, IngestionRun, Observation, PublicationState, RawSnapshot,
     ReleaseStatus, TimePeriod, Transformation, Unit,
 )
+from thoth.canonical.store import release_precedes
 from thoth.layer1.validation import validate_records
 from thoth.registry.spec import SourceSpec
 
@@ -198,11 +199,7 @@ class IngestionService:
 
         payload_hash = hashlib.sha256(result.raw_payload).hexdigest()
         run.payload_hash = payload_hash
-        # Pinned assignment-fixture releases carry an explicit label (brief
-        # §4.3: preserve the golden fixture, never silently replace it);
-        # ordinary ingestions stay content-addressed by payload hash.
-        release_label = (params or {}).get("release_label")
-        expected_srid = release_label or f"sha256:{payload_hash[:16]}"
+        expected_srid = f"sha256:{payload_hash[:16]}"
         # Idempotency: identical payload already ingested for this dataset
         existing = s.scalar(select(RawSnapshot).where(RawSnapshot.content_hash == payload_hash))
         already = s.scalar(select(DatasetRelease).where(
@@ -281,16 +278,41 @@ class IngestionService:
                     quality_flags=rec.get("quality_flags") or [],
                     source_record_id=rec.get("source_record_id")))
         s.flush()
-        if not release_label:
-            # A live source version that disagrees with a pinned golden
-            # fixture is linked as a revision (both vintages preserved).
-            golden_rel = s.scalar(select(DatasetRelease).where(
-                DatasetRelease.dataset_id == ds.dataset_id,
-                DatasetRelease.source_release_id.like("golden:%")))
-            if golden_rel is not None and golden_rel.release_id != release.release_id:
-                if _values_differ(_release_value_map(s, golden_rel.release_id),
-                                  _release_value_map(s, release.release_id)):
-                    release.revision_of = golden_rel.release_id
+        if publish:
+            new_values = _release_value_map(s, release.release_id)
+            prior_rows = s.execute(
+                select(DatasetRelease, IngestionRun.started_at)
+                .outerjoin(IngestionRun,
+                           DatasetRelease.ingestion_run_id == IngestionRun.run_id)
+                .where(
+                    DatasetRelease.dataset_id == ds.dataset_id,
+                    DatasetRelease.release_id != release.release_id,
+                    DatasetRelease.state.in_(
+                        [PublicationState.published, PublicationState.approved]),
+                )
+            ).all()
+            releases_by_id = {
+                prior.release_id: prior for prior, _ in prior_rows
+            }
+            releases_by_id[release.release_id] = release
+            candidates = []
+            for prior, prior_started_at in prior_rows:
+                prior_values = _release_value_map(s, prior.release_id)
+                if (new_values.keys() & prior_values.keys()
+                        and _values_differ(prior_values, new_values)):
+                    candidates.append((prior, prior_started_at))
+            previous = None
+            for candidate, candidate_started_at in candidates:
+                if previous is None or release_precedes(
+                    candidate,
+                    candidate_started_at,
+                    previous[0],
+                    previous[1],
+                    releases_by_id,
+                ):
+                    previous = (candidate, candidate_started_at)
+            if previous is not None:
+                release.revision_of = previous[0].release_id
         s.add(Transformation(
             name=f"ingest:{spec.dataset_code}", version=connector.version,
             input_release_ids=[snap.snapshot_id], output_release_id=release.release_id,
@@ -299,13 +321,9 @@ class IngestionService:
                         "complete": result.complete},
             assumptions=(f"{getattr(connector, 'transform_note', '')} "
                          f"sources={getattr(connector, 'source_manifest', None)} "
-                         f"raw snapshot sha256:{payload_hash[:16]}; "
-                         f"release_status={rel_status.value}; periods {periods[0] if periods else '?'}..{periods[-1] if periods else '?'}; "
-                         + (f"pinned assignment golden fixture label={release_label} "
-                            "(assignment snapshot as on 2026-12-03, recorded live "
-                            "2026-12-09; both fixture and live source versions preserved); "
-                            if release_label else "")
-                         + (f"PARTIAL LOAD ({result.errors[:2]}); missing slices absent, not interpolated; "
+                          f"raw snapshot sha256:{payload_hash[:16]}; "
+                          f"release_status={rel_status.value}; periods {periods[0] if periods else '?'}..{periods[-1] if periods else '?'}; "
+                          + (f"PARTIAL LOAD ({result.errors[:2]}); missing slices absent, not interpolated; "
                             if _partial else "")
                          + "no aggregation/interpolation applied")))
         run.status = "PARTIAL_LOAD" if _partial else "SUCCESS"

@@ -40,9 +40,8 @@ from thoth.layer3.validation import validate_claims
 ALLOWED_INTENTS = {"LOOKUP", "COMPARISON", "TREND", "EXPLANATION", "CAUSAL_ANALYSIS",
                    "PREDICTION", "METHODOLOGY", "DATA_QUALITY", "AVAILABILITY", "HIERARCHY"}
 ALLOWED_ANALYSES = {
-    "core_inflation", "top_n_ranking", "benchmark_exceedance", "sector_spread",
-    "monthly_listing", "leaf_item_threshold", "distinct_subclass_counts",
-    "trend_external_context", "quarterly_comparison_imputation",
+    "core_inflation", "contribution_to_inflation",
+    "contribution_to_change_in_inflation",
 }
 ALLOWED_LEVEL_FILTERS = {"aggregate", "division", "group", "class", "sub_class", "item"}
 _PERIOD_RE = re.compile(r"^\d{4}-\d{2}$")
@@ -128,6 +127,11 @@ class UnderstandAgent:
         indicators = sorted({i for c in cat for i in (c.get("indicators") or [])})
         ind_set = set(indicators)
         hierarchy = category_hierarchy(session)
+        from thoth.layer3.answer import _resolve_category, _resolve_category_codes
+        deterministic.category_codes = _resolve_category_codes(
+            session, question, deterministic)
+        deterministic.category_code = _resolve_category(
+            session, question, deterministic)
         code_to_name = {n["code"]: n["name"] for n in hierarchy if n.get("code")}
         name_to_code = {str(n["name"]).strip().lower(): n["code"]
                         for n in hierarchy if n.get("code") and n.get("name")}
@@ -430,10 +434,6 @@ class UnderstandAgent:
                 merged.sector = sec
             else:
                 notes.append(f"sector {sector_val} rejected (must be Rural|Urban|Combined)")
-        if not deterministic.analysis and merged.analysis == "leaf_item_threshold" \
-                and merged.threshold is None:
-            notes.append("analysis leaf_item_threshold rejected (threshold required)")
-            merged.analysis = deterministic.analysis
         clar_val = data.get("clarification_needed")
         if clar_val is None:
             clar_val = data.get("ambiguities")

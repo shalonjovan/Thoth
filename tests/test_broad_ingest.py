@@ -26,8 +26,8 @@ def _row(code, division, group, cls, sub, item, idx, infl):
 @pytest.fixture()
 def session(tmp_path):
     rows = [
-        _row(None, "CPI (General)", None, None, None, None, "110.05", "6.09"),
-        _row("01", "Food and beverages", None, None, None, None, "112.78", "8.51"),
+        _row(None, "CPI (General)", None, None, None, None, "103.12", "2.34"),
+        _row("01", "Food and beverages", None, None, None, None, "106.78", "3.21"),
         _row("01.1", "Food and beverages", "Food", None, None, None, "112.90", "8.60"),
         _row("01.1.1", "Food and beverages", "Food", "Cereals and cereal products", None, None, "113.00", "9.10"),
         _row("01.1.1.1", "Food and beverages", "Food", "Cereals and cereal products", "Cereals", None, "113.22", "9.77"),
@@ -70,7 +70,7 @@ def test_onion_question_answers_onion_value(session):
     r = ask(session, "What was onion inflation for All India in October 2026?")
     assert r["status"] == "ANSWERED", r["answer"]
     assert "116.22" in r["answer"]
-    assert "6.09" not in r["answer"]  # must not fall back to headline GEN
+    assert "2.34" not in r["answer"]  # must not fall back to headline GEN
 
 
 def test_smartphone_price_uses_mobile_handset_item_with_gap(session):
@@ -84,4 +84,4 @@ def test_smartphone_price_uses_mobile_handset_item_with_gap(session):
     r = ask(session, "what is the price of an average smart phone in 2026 in india",
             {"_external_http_get": _offline})
     assert r["status"] == "ABSTAIN", r["answer"]
-    assert "110.05" not in r["answer"]
+    assert "103.12" not in r["answer"]

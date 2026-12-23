@@ -21,7 +21,7 @@ def session():
     factory = session_factory("sqlite://")
     s = factory()
     ingest_all(s, live=False)
-    from thoth.evals.runner import seed_recorded_tn_imd
+    from tests.support.recorded_data import seed_recorded_tn_imd
     from thoth.layer2.graph.build import build_graph
     seed_recorded_tn_imd(s)
     build_graph(s)
@@ -223,7 +223,7 @@ def test_legacy_agent_record_without_new_trace_fields_still_builds():
         "run_id": "q-legacy",
         "question": Q,
         "status": "ANSWERED",
-        "answer": "Legacy accepted rewrite with 7.29%.",
+        "answer": "Legacy accepted rewrite with 4.21%.",
         "engine": "agent",
         "duration_ms": 1234,
         "created_at": "2026-12-20T10:00:00+00:00",
@@ -232,8 +232,8 @@ def test_legacy_agent_record_without_new_trace_fields_still_builds():
         "plan": {"intent": "LOOKUP", "primary_dataset": "mospi_cpi",
                  "operations": ["retrieve"]},
         "evidence_bundle": {
-            "observations": [{"period": "2026-10", "value": 7.29}],
-            "calculations": ["7.29% YoY"],
+            "observations": [{"period": "2038-04", "value": 4.21}],
+            "calculations": ["4.21% YoY"],
             "claim_validation": {"valid": True, "issues": []},
             "agent_evaluation": {
                 "numbers_ok": True, "causal_language_ok": True,

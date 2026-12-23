@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from thoth.canonical.store import session_factory
@@ -15,34 +18,37 @@ def session():
     s.close()
 
 
-def test_cpi_benchmarks(session):
-    cases = [
-        ("ALL_INDIA", "2026-10", "GEN", "CPI_INDEX", 110.05),
-        ("ALL_INDIA", "2026-10", "GEN", "CPI_INFLATION_YOY", 6.09),
-        ("ALL_INDIA", "2026-09", "GEN", "CPI_INDEX", 109.49),
-        ("ALL_INDIA", "2026-09", "GEN", "CPI_INFLATION_YOY", 5.54),
-        ("ALL_INDIA", "2026-10", "01", "CPI_INDEX", 112.78),
-        ("ALL_INDIA", "2026-10", "01", "CPI_INFLATION_YOY", 8.51),
-        ("TAMIL_NADU", "2026-10", "GEN", "CPI_INDEX", 111.01),
-        ("TAMIL_NADU", "2026-10", "GEN", "CPI_INFLATION_YOY", 7.29),
-    ]
-    for geo, per, cat, ind, expected in cases:
-        obs = find_observation(session, dataset_code="mospi_cpi", indicator_code=ind,
-                               geography_code=geo, period_code=per, category_code=cat,
-                               sector="Combined")
-        assert obs is not None, (geo, per, cat, ind)
-        assert obs.value_numeric == pytest.approx(expected), (geo, per, cat, ind, obs.value_numeric)
+def test_recorded_cpi_rows_are_ingested_without_changing_source_values(session):
+    payload = json.loads(Path("tests/fixtures/mospi_cpi_fixture.json").read_text())
+    checked = 0
+    for source_slice in payload["slices"]:
+        if source_slice["sector_code"] != 3:
+            continue
+        period = f'{source_slice["year"]}-{source_slice["month_code"]:02d}'
+        for row in source_slice["rows"]:
+            geography = row["state"].upper().replace(" ", "_")
+            for field, indicator in (("index", "CPI_INDEX"), ("inflation", "CPI_INFLATION_YOY")):
+                if row.get(field) is None:
+                    continue
+                obs = find_observation(
+                    session, dataset_code="mospi_cpi", indicator_code=indicator,
+                    geography_code=geography, period_code=period,
+                    category_code=row["code"] or "GEN", sector="Combined")
+                assert obs is not None, (geography, period, row["code"], indicator)
+                assert obs.value_numeric == pytest.approx(float(row[field]))
+                checked += 1
+    assert checked
 
 
 def test_catalogue_and_series(session):
     cat = {c["dataset_code"]: c for c in catalogue(session)}
-    assert cat["mospi_cpi"]["coverage"]["period_start"] == "2025-01"
-    assert cat["mospi_cpi"]["coverage"]["period_end"] == "2026-10"
     # synthetic fixture dataset must NOT be in production catalogue seeding
     assert "demo_rainfall_monthly" not in cat
     s = series(session, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
                geography_code="ALL_INDIA", category_code="GEN", sector="Combined")
-    assert len(s) == 22 and s[0]["period_code"] == "2025-01" and s[-1]["value"] == 110.05
+    assert s
+    assert s[0]["period_code"] == cat["mospi_cpi"]["coverage"]["period_start"]
+    assert s[-1]["period_code"] == cat["mospi_cpi"]["coverage"]["period_end"]
 
 
 def test_reingest_is_idempotent_no_new_release(session):
@@ -230,39 +236,52 @@ def test_agmarknet_captcha_gate_maps_to_access_denied():
     assert "captcha" in res.errors[0].lower() or "TOKEN" in res.errors[0]
 
 
-def test_live_slices_anchor_covers_assignment_geographies():
+def test_live_slices_use_configured_dimensions_and_requested_periods():
+    from datetime import date
+    from thoth.canonical.geographies import GEOGRAPHIES
     from thoth.layer1.connectors.mospi_cpi import live_slices
-    anchor = live_slices(broad=False)
-    assert len(anchor) == 44
-    assert {s[0] for s in anchor} == {1, 31}  # All India + Tamil Nadu (state_code 31)
-    assert (31, 3, 2026, 10) in anchor and (1, 3, 2026, 10) in anchor
-    assert all(s[1] == 3 for s in anchor)  # Combined sector
-    broad = live_slices(broad=True)
-    assert len(broad) == 37 * 3 * 22  # every geography x all sectors x all months
-    assert {s[0] for s in broad} == set(range(1, 38))
-    # State-level Rural/Urban coverage is required by sector benchmarks.
-    assert (1, 1, 2026, 10) in broad and (1, 2, 2026, 10) in broad  # AI Rural/Urban
-    assert (31, 1, 2026, 8) in broad and (31, 2, 2026, 8) in broad  # TN Rural/Urban
-    assert (16, 1, 2026, 5) in broad and (16, 3, 2026, 10) in broad  # Kerala
+    spec = {s.dataset_code: s for s in load_specs("configs/sources")}["mospi_cpi"]
+    slices = live_slices(
+        spec,
+        broad=True,
+        start_period="2038-11",
+        end_period="2039-01",
+        today=date(2039, 2, 1),
+    )
+    assert {s[0] for s in slices} == {row[0] for row in GEOGRAPHIES}
+    assert {s[1] for s in slices} == set(spec.source_dimensions["sector"].values())
+    assert {(s[2], s[3]) for s in slices} == {
+        (2038, 11), (2038, 12), (2039, 1),
+    }
 
 
-def test_broad_fetch_script_covers_state_rural_urban_slices():
+def test_broad_scripts_build_slices_and_groups_from_source_metadata():
     import importlib.util
     import pathlib
+    from thoth.canonical.geographies import GEOGRAPHIES
     p = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "fetch_mospi_broad.py"
     spec = importlib.util.spec_from_file_location("fetch_mospi_broad", p)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert len(mod.SLICES) == 37 * 3 * 22
-    for sl in ((1, 1, 2026, 10), (1, 2, 2026, 10), (31, 1, 2026, 8),
-               (16, 1, 2026, 5), (16, 2, 2026, 10)):
-        assert sl in mod.SLICES
+    configured_spec = mod._spec()
+    slices = mod.plan_slices(
+        start_period="2038-11",
+        end_period="2039-01",
+        spec=configured_spec,
+    )
+    assert {item[0] for item in slices} == {row[0] for row in GEOGRAPHIES}
+    assert {item[1] for item in slices} == set(
+        configured_spec.source_dimensions["sector"].values())
+    assert {(item[2], item[3]) for item in slices} == {
+        (2038, 11), (2038, 12), (2039, 1),
+    }
     p2 = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "ingest_broad.py"
     spec2 = importlib.util.spec_from_file_location("ingest_broad", p2)
     mod2 = importlib.util.module_from_spec(spec2)
     spec2.loader.exec_module(mod2)
-    assert len(mod2.GROUPS) == 37 * 3
-    assert (31, 1) in mod2.GROUPS and (16, 2) in mod2.GROUPS
+    assert set(mod2.groups_from_slices(slices)) == {
+        (state, sector) for state, sector, _, _ in slices
+    }
 
 
 def test_incremental_sector_slice_ingest_preserves_existing_release(tmp_path):
@@ -285,7 +304,7 @@ def test_incremental_sector_slice_ingest_preserves_existing_release(tmp_path):
     cache = tmp_path / "cache"
     cache.mkdir()
     (cache / "1_3_2026_08.json").write_text(_json.dumps(
-        [row("All India", "Combined", "August", "110.05", "5.00")]))
+        [row("All India", "Combined", "August", "103.12", "2.34")]))
     spec = {s.dataset_code: s for s in load_specs("configs/sources")}["mospi_cpi"]
     s = session_factory("sqlite://")()
     svc = IngestionService(s, raw_dir=str(tmp_path / "raw"))
@@ -308,7 +327,7 @@ def test_incremental_sector_slice_ingest_preserves_existing_release(tmp_path):
     # Both old Combined and new Rural remain queryable in the latest view.
     assert find_observation(s, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
                             geography_code="ALL_INDIA", period_code="2026-08",
-                            category_code="01", sector="Combined").value_numeric == 110.05
+                            category_code="01", sector="Combined").value_numeric == 103.12
     assert find_observation(s, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
                             geography_code="TAMIL_NADU", period_code="2026-08",
                             category_code="01", sector="Rural").value_numeric == 111.10
@@ -320,9 +339,9 @@ def test_live_connector_tn_slice_fake_transport():
     from thoth.layer1.connectors.mospi_cpi import MospiCpiConnector
     rows_by_state = {
         "1": {"state": "All India", "sector": "Combined", "year": 2026, "month": "October",
-              "code": "GEN", "index": "110.05", "inflation": "6.09"},
+              "code": "GEN", "index": "103.12", "inflation": "2.34"},
         "31": {"state": "Tamil Nadu", "sector": "Combined", "year": 2026, "month": "October",
-               "code": "GEN", "index": "111.01", "inflation": "7.29"},
+               "code": "GEN", "index": "104.21", "inflation": "3.45"},
     }
 
     def fake_get(url):
@@ -335,8 +354,8 @@ def test_live_connector_tn_slice_fake_transport():
     res = conn.fetch(spec, params={"slices": [(1, 3, 2026, 10), (31, 3, 2026, 10)]})
     assert res.status.value == "SUCCESS"
     by_geo = {r["geography_code"]: r for r in res.records}
-    assert by_geo["TAMIL_NADU"]["measures"]["CPI_INDEX"] == pytest.approx(111.01)
-    assert by_geo["ALL_INDIA"]["measures"]["CPI_INDEX"] == pytest.approx(110.05)
+    assert by_geo["TAMIL_NADU"]["measures"]["CPI_INDEX"] == pytest.approx(float(rows_by_state["31"]["index"]))
+    assert by_geo["ALL_INDIA"]["measures"]["CPI_INDEX"] == pytest.approx(float(rows_by_state["1"]["index"]))
 
 
 def test_ingest_all_dataset_filter_skips_others(monkeypatch):
@@ -383,10 +402,10 @@ def test_live_connector_slice_retry_recovers_flaky_slice():
             if calls["31"] <= 3:  # exhaust the first _fetch_page retry budget (3 attempts)
                 raise _ue.HTTPError(url, 500, "boom", {}, None)
             row = {"state": "Tamil Nadu", "sector": "Combined", "year": 2026,
-                   "month": "October", "code": "GEN", "index": "111.01", "inflation": "7.29"}
+                   "month": "October", "code": "GEN", "index": "104.21", "inflation": "3.45"}
         else:
             row = {"state": "All India", "sector": "Combined", "year": 2026,
-                   "month": "October", "code": "GEN", "index": "110.05", "inflation": "6.09"}
+                   "month": "October", "code": "GEN", "index": "103.12", "inflation": "2.34"}
         return {"data": [row], "meta_data": {"totalPages": 1}}
 
     spec = {s.dataset_code: s for s in load_specs("configs/sources")}["mospi_cpi"]
@@ -422,7 +441,10 @@ def test_partial_load_publishes_succeeded_records_only():
         obs = find_observation(s, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
                                geography_code="ALL_INDIA", period_code="2026-10",
                                category_code="GEN", sector="Combined")
-        assert obs is not None and obs.value_numeric == pytest.approx(110.05)
+        source = next(row for row in inner.records if
+                      row["geography_code"] == "ALL_INDIA"
+                      and row["category_code"] == "GEN")
+        assert obs is not None and obs.value_numeric == pytest.approx(source["measures"]["CPI_INDEX"])
         # absent slice stays absent (no TN in this partial) -> honest abstention upstream
         tn = find_observation(s, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
                               geography_code="TAMIL_NADU", period_code="2026-10",

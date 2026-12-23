@@ -16,6 +16,9 @@ update_schedule: "monthly release calendar (see dim_time next_release_due)"
 endpoint: "https://api.mospi.gov.in/api/cpi/getCPIData"
 method: GET
 params: {base_year: "2024", series: "Current", Format: "JSON"}
+source_dimensions:
+  sector: {Rural: 1, Urban: 2, Combined: 3}
+default_source_dimensions: {sector: Combined}
 pagination: {param: page, page_size: 100, total_pages_key: "meta_data.totalPages"}
 rate_limit_per_sec: 2.0
 retries: 3

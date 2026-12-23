@@ -12,6 +12,7 @@ import pytest
 import thoth.layer2.graph.models  # noqa: F401
 import thoth.layer2.ontology.models  # noqa: F401
 from thoth.canonical.store import session_factory
+from thoth.layer1.catalogue import find_observation
 from thoth.layer1.cli import ingest_all
 from thoth.layer2.graph.build import build_graph
 from thoth.layer3.answer import ask
@@ -20,12 +21,21 @@ from thoth.layer3.understanding import parse_question
 OFFLINE = {"agent": False}
 
 
+def _cpi_value(session, geography, period, category="GEN"):
+    observation = find_observation(
+        session, dataset_code="mospi_cpi", indicator_code="CPI_INFLATION_YOY",
+        geography_code=geography, period_code=period,
+        category_code=category, sector="Combined")
+    assert observation is not None
+    return observation.value_numeric
+
+
 @pytest.fixture(scope="module")
 def session():
     factory = session_factory("sqlite://")
     s = factory()
     ingest_all(s, live=False)
-    from thoth.evals.runner import seed_recorded_tn_imd
+    from tests.support.recorded_data import seed_recorded_tn_imd
     seed_recorded_tn_imd(s)
     build_graph(s)
     yield s
@@ -50,19 +60,22 @@ def test_parser_expands_month_abbreviations_two_digit_years_and_numeric_dates():
 
 def test_parser_month_ranges_and_ampersand_categories():
     p = parse_question("Show food & beverages inflation in Jan to Oct 2026")
-    assert p.category_code == "01"
+    assert p.category_code is None  # category names are resolved against the store
     assert p.period_start == "2026-01" and p.period_end == "2026-10"
     assert p.intent == "TREND"
 
 
 def test_parser_number_words_and_paraphrased_analyses():
     top = parse_question("List the top five states by Combined CPI inflation in September 2026.")
-    assert top.analysis == "top_n_ranking" and top.top_n == 5
+    assert top.analysis is None and top.top_n == 5
+    assert top.statistical_request.operation == "rank"
+    assert top.statistical_request.filters["limit"] == 5
 
     threshold = parse_question(
         "Which specific Items under the Food and beverages Division had an inflation "
         "rate over ten per cent in the Urban sector during July 2026?")
-    assert threshold.analysis == "leaf_item_threshold"
+    assert threshold.analysis is None
+    assert threshold.statistical_request.operation == "threshold"
     assert threshold.threshold == 10.0 and threshold.level_filter == "item"
 
     core = parse_question(
@@ -71,12 +84,15 @@ def test_parser_number_words_and_paraphrased_analyses():
 
     benchmark = parse_question(
         "How many states beat the national rural food index in August 2026?")
-    assert benchmark.analysis == "benchmark_exceedance"
-    assert benchmark.sector == "Rural" and benchmark.category_code == "01"
+    assert benchmark.analysis is None
+    assert benchmark.statistical_request.operation == "compare"
+    assert benchmark.statistical_request.comparator == "gt"
+    assert benchmark.statistical_request.filters["reference_geography"] == "ALL_INDIA"
+    assert benchmark.sector == "Rural" and benchmark.category_code is None
     assert benchmark.indicator == "CPI_INDEX" and benchmark.period_code == "2026-08"
 
     eating_out = parse_question("What was eating out inflation in September 2026?")
-    assert eating_out.category_code == "11"
+    assert eating_out.category_code is None
     assert eating_out.indicator == "CPI_INFLATION_YOY"
     assert eating_out.period_code == "2026-09"
 
@@ -106,26 +122,27 @@ def test_parser_geography_abbreviations_multi_entity_and_typos():
 def test_mangled_month_and_ampersand_answers(session):
     r = ask(session, "What was CPI inflation for Tamil Nadu in Oct '26?", OFFLINE)
     assert r["status"] == "ANSWERED", r["answer"]
-    assert "7.29" in r["answer"]
+    assert f'{_cpi_value(session, "TAMIL_NADU", "2026-10"):.2f}' in r["answer"]
 
     r2 = ask(session, "Show food & beverages inflation in Sep-26", OFFLINE)
     assert r2["status"] == "ANSWERED", r2["answer"]
-    assert "7.36" in r2["answer"]
+    assert f'{_cpi_value(session, "ALL_INDIA", "2026-09", "01"):.2f}' in r2["answer"]
     assert r2["plan"]["category_code"] == "01"
 
 
 def test_colloquial_category_and_core_paraphrase_answers(session):
     r = ask(session, "What was eating out inflation in September 2026?", OFFLINE)
     assert r["status"] == "ANSWERED", r["answer"]
-    assert "9.36" in r["answer"]
+    assert f'{_cpi_value(session, "ALL_INDIA", "2026-09", "11"):.2f}' in r["answer"]
 
     core = ask(session,
                "Calculate core inflation stripping out food and energy for September 2026.",
                OFFLINE)
     assert core["status"] == "ANSWERED", core["answer"]
-    assert "4.99" in core["answer"]
+    assert f'{core["evidence_bundle"]["weighted_core"]["rate_pct"]:.2f}' in core["answer"]
     low = core["answer"].lower()
-    assert "unweighted" in low and ("proxy" in low or "approximation" in low)
+    assert "weighted" in low and "annexure 5.3a" in low
+    assert "unweighted" not in low
     assert core["evidence_bundle"]["claim_validation"]["valid"]
 
 
@@ -135,7 +152,8 @@ def test_bare_month_resolves_to_latest_loaded_occurrence(session):
     assert r["parsed_query"]["relative_period"] == "month:9"
     assert r["parsed_query"]["period_start"] == "2026-09"
     assert r["plan"]["period_start"] == "2026-09"
-    assert "2026-09" in r["answer"] and "5.54" in r["answer"]
+    assert "2026-09" in r["answer"]
+    assert f'{_cpi_value(session, "ALL_INDIA", "2026-09"):.2f}' in r["answer"]
     assert "latest loaded" in r["answer"].lower()
 
 
@@ -144,7 +162,7 @@ def test_last_month_name_is_resolved_for_selected_slice(session):
     assert r["status"] == "ANSWERED", r["answer"]
     assert r["parsed_query"]["relative_period"] == "month:9"
     assert r["plan"]["period_start"] == "2026-09"
-    assert "6.81" in r["answer"]
+    assert f'{_cpi_value(session, "TAMIL_NADU", "2026-09"):.2f}' in r["answer"]
 
 
 def test_last_n_months_resolves_against_latest_data(session):
@@ -155,8 +173,9 @@ def test_last_n_months_resolves_against_latest_data(session):
     assert r["plan"]["period_start"] == "2026-05"
     assert r["plan"]["period_end"] == "2026-10"
     assert r["plan"]["intent"] == "TREND"
-    assert "2026-05" in r["answer"] and "3.93" in r["answer"]
-    assert "2026-10" in r["answer"] and "6.09" in r["answer"]
+    for period in ("2026-05", "2026-10"):
+        assert period in r["answer"]
+        assert f'{_cpi_value(session, "ALL_INDIA", period):.2f}' in r["answer"]
     assert "latest loaded" in r["answer"].lower()
 
     word = ask(session, "What was inflation over the past six months?", OFFLINE)
@@ -174,7 +193,8 @@ def test_month_range_without_year_resolves_and_returns_trend(session):
     assert r["plan"]["period_end"] == "2026-09"
     assert r["plan"]["intent"] == "TREND"
     assert "2026-01" in r["answer"] and "2026-09" in r["answer"]
-    assert "2.74" in r["answer"] and "5.54" in r["answer"]
+    for period in ("2026-01", "2026-09"):
+        assert f'{_cpi_value(session, "ALL_INDIA", period):.2f}' in r["answer"]
 
 
 def test_quarter_and_quarter_range_without_year_resolve_and_return_trend(session):
@@ -185,7 +205,8 @@ def test_quarter_and_quarter_range_without_year_resolve_and_return_trend(session
     assert r["plan"]["period_end"] == "2026-09"
     assert r["plan"]["intent"] == "TREND"
     assert "2026-07" in r["answer"] and "2026-09" in r["answer"]
-    assert "4.45" in r["answer"] and "5.54" in r["answer"]
+    for period in ("2026-07", "2026-09"):
+        assert f'{_cpi_value(session, "ALL_INDIA", period):.2f}' in r["answer"]
 
     r2 = ask(session, "How did inflation trend from Q1 to Q3?", OFFLINE)
     assert r2["status"] == "ANSWERED", r2["answer"]

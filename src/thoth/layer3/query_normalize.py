@@ -199,7 +199,7 @@ def normalize_question(text: str) -> str:
     t = re.sub(r"\b(what|how|where|when|who|they|we)'re\b", r"\1 are", t)
     t = re.sub(r"\bcpi's\b", "cpi", t)
 
-    # Numeric dates: 09/2026 and 2026-09 -> september 2026.
+    # Numeric dates: 04/2038 and 2038-04 -> april 2038.
     def _month_year(m: re.Match) -> str:
         return f"{MONTH_NAMES[int(m.group('month')) - 1].lower()} {m.group('year')}"
 

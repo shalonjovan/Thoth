@@ -30,16 +30,15 @@ PC-stable + GES sensitivity, FDR control, split-half robustness on every edge.
 LangGraph workflow: Understand → typed plan → deterministic retrieval &
 statistics → Answer → Evaluator (failure falls back to the validated
 draft). Every answer ships its evidence bundle: observation IDs, units,
-release status (Oct-2026 = *provisional*), query, calculations, graph
+release status from loaded metadata, query, calculations, graph
 evidence. External ₹-price estimates cited only when ≥3 independent
 sources corroborate, labelled "not official".
 
 ## Slide 6 — Proof
-- **Fresh-clone gate:** `git clone` → one README command → ready + all
-  four PDF check values in **233 seconds** (110.05/6.09 · 109.49/5.54 ·
-  112.78/8.51 · TN 111.01/7.29)
-- **Golden eval:** 32/32 questions (factual, trend, hierarchy, refusal,
-  causal, ambiguity) · **Suite:** 154 tests pass
+- **Data-derived evaluation:** 12 question inputs checked against a broad
+  loaded store; no pinned answer values or handcrafted benchmark rows.
+- **Release semantics:** revisions and prior vintages remain available;
+  current results follow the published data.
 - No secrets in the repo (scanned; env-only credentials)
 
 ## Slide 7 — A failure, handled live

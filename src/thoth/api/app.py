@@ -42,10 +42,9 @@ def get_factory():
 def bootstrap():
     """Bootstrap an empty store per THOTH_BOOTSTRAP_MODE (live|none; default none).
 
-    live = load the MoSPI CPI anchor live from eSankhyiki (All India +
-    Tamil Nadu x Combined, Jan2025-present; reproduces the assignment
-    check values). Full backfills (37-geography CPI, IMD, RBI) are
-    operator-initiated via the CLI / /jobs so startup stays bounded.
+    Live startup requests the latest completed MoSPI slice through the regular
+    connector defaults. Broader and historical backfills remain operator-
+    initiated so startup stays bounded.
     """
     global _bootstrapped
     if _bootstrapped:
@@ -57,8 +56,8 @@ def bootstrap():
             from thoth.layer1.cli import ingest_all
             _mode = os.environ.get("THOTH_BOOTSTRAP_MODE", "none").lower()
             if _mode == "live":
-                # Bounded startup: anchor ingest only (connector-level
-                # retries + slice-retry pass absorb transient throttling).
+                # Bounded startup: normal connector defaults request the
+                # latest completed slice and retry transient throttling.
                 # Result is logged; an empty catalogue after this means the
                 # upstream was unreachable — rerun ingest-live, do not hang.
                 results = ingest_all(session, live=True, include_downloads=False,
@@ -89,6 +88,11 @@ class AskRequest(BaseModel):
 class IngestRequest(BaseModel):
     live: bool = True
     publish: bool = True
+    broad: bool = False
+    start_period: str | None = None
+    end_period: str | None = None
+    geography_codes: list[str] | None = None
+    sector_names: list[str] | None = None
 
 
 def _require_token(x_thoth_token: str | None):
@@ -218,10 +222,9 @@ def ingest_ep(dataset_code: str, body: IngestRequest | None = None,
     s = get_factory()()
     try:
         from thoth.layer1.cli import _specs
+        from thoth.layer1.cli import _mospi_live_params
         from thoth.layer1.connectors.factory import make_connector
         from thoth.layer1.ingestion import IngestionService
-        from thoth.layer1.refresh import slices_until
-        from datetime import date as _date
         specs = _specs()
         if dataset_code not in specs:
             return JSONResponse(status_code=404, content={"error": f"unknown dataset {dataset_code}"})
@@ -232,7 +235,16 @@ def ingest_ep(dataset_code: str, body: IngestRequest | None = None,
                 "status": "SKIPPED_UNVERIFIED_ENDPOINT"})
         svc = IngestionService(s, raw_dir="data/raw")
         conn = make_connector(spec, live=bool(body and body.live))
-        params = {"slices": slices_until(_date.today())} if spec.access_method == "api" and body and body.live else {}
+        params = {}
+        if dataset_code == "mospi_cpi" and body and body.live:
+            params = _mospi_live_params(
+                s,
+                broad=body.broad,
+                start_period=body.start_period,
+                end_period=body.end_period,
+                geography_codes=body.geography_codes,
+                sector_names=body.sector_names,
+            )
         run = svc.run(spec, conn, params=params, operator=x_thoth_user or "api",
                       publish=body.publish if body else True)
         out = {"dataset": dataset_code, "status": run.status, "fetched": run.fetched,
@@ -277,6 +289,9 @@ def refresh_status_ep():
 class RefreshRequest(BaseModel):
     force: bool = False
     live: bool = False
+    broad: bool = False
+    start_period: str | None = None
+    end_period: str | None = None
 
 
 @app.post("/refresh/{dataset_code}")
@@ -290,7 +305,12 @@ def refresh_ep(dataset_code: str, body: RefreshRequest | None = None,
         ev = RefreshService(s).evaluate(dataset_code)
         if not ev["due"] and not (body and body.force):
             return {"dataset": dataset_code, "status": "NOT_DUE", "evaluation": ev}
-        r = ingest_ep(dataset_code, IngestRequest(live=bool(body and body.live)))
+        r = ingest_ep(dataset_code, IngestRequest(
+            live=bool(body and body.live),
+            broad=bool(body and body.broad),
+            start_period=body.start_period if body else None,
+            end_period=body.end_period if body else None,
+        ))
         return {"dataset": dataset_code, "status": "REFRESHED", "evaluation": ev, "ingest": r}
     finally:
         s.close()

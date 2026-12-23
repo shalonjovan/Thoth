@@ -220,7 +220,12 @@ def test_failed_acquisition_is_transparent_in_answer(session):
             {"_external_http_get": fake, "_external_extractor": "regex"})
     assert "did not corroborate" in r["answer"]
     assert r["evidence_bundle"]["external_attempt"]["candidates"] >= 2
-    assert "112.78" in r["answer"]  # official index still reported
+    from thoth.layer1.catalogue import find_observation
+    observation = find_observation(
+        session, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
+        geography_code="ALL_INDIA", period_code="2026-10",
+        category_code="01", sector="Combined")
+    assert f"{observation.value_numeric:.2f}" in r["answer"]
 
 
 def test_price_answer_is_single_coherent_composition(session):

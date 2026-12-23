@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -27,24 +28,6 @@ _ALIASES = {
 }
 GEOGRAPHIES = sorted(_ALIASES.items(), key=lambda kv: -len(kv[0]))
 
-CATEGORIES = [("food and beverages", "01"), ("food", "01"), ("paan", "02"), ("tobacco", "02"),
-              ("clothing and footwear", "03"), ("clothing", "03"), ("footwear", "03"),
-              ("housing", "04"), ("water, electricity", "04"), ("furnishings", "05"),
-              ("household equipment", "05"), ("health", "06"), ("transport", "07"),
-              ("information and communication", "08"), ("recreation", "09"),
-              ("education", "10"), ("restaurants", "11"), ("personal care", "13"),
-              ("general", "GEN"), ("headline", "GEN")]
-
-# Informal/colloquial category phrases -> canonical classification codes.
-COLLOQUIAL_CATEGORIES = [
-    (r"\beating\s+out\b|\bdining\s+out\b|\brestaurants?\b|\bhotels?\b", "11",
-     "Restaurants and accommodation services"),
-    (r"\bveggies?\b|\bvegetables?\b", "01.1.7",
-     "Vegetables, tubers, plantains, cooking bananas and pulses"),
-    (r"\bpulses?\b", "01.1.7.6", "Pulses"),
-    (r"\bspices?\b", "01.1.9.4", "Spices, culinary herbs and seeds"),
-    (r"\bfuel(?:s)?(?:\s+and\s+light)?\b", "04.5", "Electricity, gas and other fuels"),
-]
 SECTOR_ALIASES = {
     "Rural": (r"\brural\b", r"\bvillages?\b", r"\bcountryside\b"),
     "Urban": (r"\burban\b", r"\bcities\b", r"\bcity\b", r"\btowns?\b"),
@@ -53,7 +36,7 @@ SECTOR_ALIASES = {
 
 INTENTS = [
     ("HIERARCHY", ["directly above", "sits above", "belong under", "hierarchy", "parent categor", "how many divisions", "how many categories", "which category", "items under", "subcategories"]),
-    ("METHODOLOGY", ["how is", "how do you calculate", "calculated", "methodology", "formula", "base year", "what does"]),
+    ("METHODOLOGY", ["how is", "how do you calculate", "calculated", "methodology", "formula", "what does"]),
     ("DATA_QUALITY", ["provisional", "final or", "release status", "next release", "release due", "cpi release", "imputation", "quality"]),
     ("AVAILABILITY", ["available", "coverage", "which months", "do you have", "dataset exists"]),
     ("PREDICTION", ["will ", "forecast", "predict", "next month's inflation", "expected to"]),
@@ -62,6 +45,22 @@ INTENTS = [
     ("COMPARISON", ["compare", "versus", " vs ", "difference between", "higher than"]),
     ("TREND", ["trend", "over time", "monthly", "highest", "lowest", "show the", "from ", "between", "increase", "decrease", "rise", "fall", "associated", "supported predictive", "supported contemporaneous", "temporal precedence"])
 ]
+
+
+class StatisticalRequest(BaseModel):
+    """Data-independent specification for a deterministic statistical operation."""
+
+    operation: Literal[
+        "lookup", "series", "rank", "compare",
+        "threshold", "group_count", "period_aggregate", "weighted",
+    ]
+    dimensions: dict[str, object] = Field(default_factory=dict)
+    filters: dict[str, object] = Field(default_factory=dict)
+    group_by: str | list[str] | None = None
+    aggregation: str | None = None
+    comparator: str | None = None
+    threshold: float | None = None
+    excluded_codes: list[str] = Field(default_factory=list)
 
 
 class ParsedQuery(BaseModel):
@@ -89,6 +88,7 @@ class ParsedQuery(BaseModel):
     level_filter: str | None = None
     list_all_periods: bool = False
     relative_period: str | None = None
+    statistical_request: StatisticalRequest | None = None
 
 
 def _periods_in(text: str) -> list[str]:
@@ -114,6 +114,12 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
         if any(k in t for k in kws):
             pq.intent = intent
             break
+    if re.search(
+        r"\b(?:what is|what's|explain|describe|define)\s+(?:the\s+)?"
+        r"(?:cpi\s+)?base year\b",
+        t,
+    ):
+        pq.intent = "METHODOLOGY"
     # causal-ish phrasing layered on trend
     if any(k in t for k in ("why", "caused", "contributed", "factors")) and pq.intent in ("TREND", "LOOKUP"):
         pq.intent = "CAUSAL_ANALYSIS"
@@ -147,23 +153,13 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
             pq.sector = sec
             break
 
-    # category (longest canonical match wins; collect every mention)
-    canonical_matches = []
-    for name, code in CATEGORIES:
-        for m in re.finditer(rf"\b{re.escape(name)}\b", t):
-            canonical_matches.append((m.start(), m.end() - m.start(), code, name))
-    best = max(canonical_matches, key=lambda x: (x[1], -x[0]), default=None)
-
-    colloquial_matches = []
-    for pat, code, name in COLLOQUIAL_CATEGORIES:
-        for m in re.finditer(pat, t):
-            colloquial_matches.append((m.start(), m.end() - m.start(), code, name))
-
+    # Only explicit classification codes can be parsed without a catalogue.
+    # Names and synonyms are resolved against the loaded hierarchy later.
     explicit_matches = []
     for m in re.finditer(r"\bdivision\s+code\s*['\"]?(\d{2})['\"]?", t):
         explicit_matches.append((m.start(), 2, m.group(1), f"Division {m.group(1)}"))
 
-    all_cat_matches = sorted(canonical_matches + colloquial_matches + explicit_matches,
+    all_cat_matches = sorted(explicit_matches,
                              key=lambda x: (x[0], -x[1]))
     category_codes: list[str] = []
     name_by_code: dict[str, str] = {}
@@ -174,15 +170,6 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
 
     if explicit_matches:
         chosen = explicit_matches[0][2]
-    elif best:
-        chosen = best[2]
-    elif colloquial_matches:
-        # If a broad phrase is combined with a narrower child (veggies + pulses),
-        # answer the broad parent rather than the narrower child.
-        c_codes = [x[2] for x in sorted(colloquial_matches, key=lambda x: x[0])]
-        parents = [c for c in c_codes
-                   if all(o == c or o.startswith(c + ".") for o in c_codes)]
-        chosen = (parents[0] if parents else c_codes[0])
     else:
         chosen = None
     if chosen:
@@ -193,8 +180,6 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
             pq.category_name = "CPI (General)"
         elif chosen == "01" and name_by_code.get(chosen) == "food and beverages":
             pq.category_name = "Food and beverages"
-    elif "cpi" in t:
-        pq.category_code, pq.category_name = "GEN", "CPI (General)"
     pq.category_codes = category_codes or ([pq.category_code] if pq.category_code else [])
 
     # measurement / indicator
@@ -290,52 +275,216 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
             elif relative.startswith("quarter:") and pq.intent == "LOOKUP":
                 pq.intent = "TREND"
 
-    # Special deterministic analyses (derived from the query shape, without
-    # calling any model). These enrich the parsed intent for the answer layer.
+    # Resolve weighted measures, which require validated source weights and
+    # therefore have a dedicated calculation path.
     _core_excl = (
         re.search(r"\b(?:exclud\w*|excl\.?|less|minus|without)\b", t)
         or re.search(r"\b(?:strip(?:ping|ped|s)?|remov(?:e|ing|ed)|leav(?:e|ing))\s+out\b", t)
     )
-    if re.search(r"\bcore\b", t) and _core_excl:
+    if re.search(r"\bcore\b", t) and (
+            _core_excl
+            or re.search(r"\bcore\s+(?:cpi\s+)?inflation\b", t)
+            or ("core cpi" in t and "inflation" in t)):
         pq.analysis = "core_inflation"
+
     tm = re.search(rf"\btop\s+({NUMBER_TOKEN_RE})\b", t)
     top_n = parse_int(tm.group(1)) if tm else None
-    if tm and top_n and ("state" in t or "union territor" in t):
-        pq.analysis = "top_n_ranking"
+    if top_n is not None and top_n > 0:
         pq.top_n = top_n
-    if ((re.search(r"\b(?:exceed(?:s|ed|ing)?|beat(?:s|ing)?|surpass(?:es|ed|ing)?|"
-                   r"outperform(?:s|ed|ing)?|above|higher than|greater than)\b", t))
-            and ("all india" in t or "all-india" in t or "national" in t)
-            and ("state" in t or "union territor" in t)):
-        pq.analysis = "benchmark_exceedance"
-    if ("division" in t and "urban" in t and "rural" in t
-            and re.search(r"\b(?:difference|differ|spread|gap)\b", t)):
-        pq.analysis = "sector_spread"
-        pq.intent = "COMPARISON"
-    if (re.search(r"\b(?:show|list)\b", t) and "monthly" in t
-            and re.search(r"\b(?:from|through|between)\b", t)):
-        pq.analysis = "monthly_listing"
-        pq.list_all_periods = True
+
     threshold_match = re.search(
         rf"\b(?:above|over|greater than|more than|exceeding)\s+"
         rf"({NUMBER_TOKEN_RE})\s*(?:%|percent\b)", t)
     threshold_val = parse_number(threshold_match.group(1)) if threshold_match else None
-    if threshold_match and threshold_val is not None and ("item" in t or "items" in t) \
-            and ("division" in t or "under" in t):
-        pq.analysis = "leaf_item_threshold"
+    if threshold_val is not None:
         pq.threshold = float(threshold_val)
-        pq.level_filter = "item"
-    if (re.search(r"\bsub[\s-]?class(?:es)?\b", t)
-            and ("how many" in t or "distinct" in t) and "division" in t):
-        pq.analysis = "distinct_subclass_counts"
-        pq.intent = "HIERARCHY"
-        pq.period_start = pq.period_end = pq.period_code = None
-    if ((re.search(r"\btrend(?:ing)?\b", t))
-            and ("socioeconomic" in t or "weather" in t or "mandi" in t)):
-        pq.analysis = "trend_external_context"
-    if ((re.search(r"\bquarters?\b", t) or re.search(r"\bq[1-4]\b", normalized))
-            and ("imput" in t or "flagged" in t)):
-        pq.analysis = "quarterly_comparison_imputation"
+        if re.search(r"\bitems?\b", t):
+            pq.level_filter = "item"
+
+    _inflation_context = (
+        "inflation" in t or "cpi" in t or "price" in t)
+    _contrib_noun = re.search(r"\bcontribut(?:ion|ions)\b", t)
+    _contrib_verb = re.search(r"\bcontribut(?:e|ed|es|ing)\b", t)
+    _contrib_causal = re.search(
+        r"\b(?:why|caused?|factors?|drivers?|reasons?)\b", t)
+    _contrib_subject = re.search(
+        r"\b(?:divisions?|categories|groups?|items?|components?|sectors?)\b", t)
+    _contrib_rank = re.search(
+        r"\b(?:most|largest|highest|top|biggest|greatest|major|main)\b", t)
+    if _inflation_context and (
+            _contrib_noun or (
+                _contrib_verb and not _contrib_causal
+                and (_contrib_rank or _contrib_subject))):
+        change_words = re.search(
+            r"\b(?:change|changes|changed|difference|shift|movement|moved|move|between)\b", t)
+        if change_words and "inflation" in t:
+            pq.analysis = "contribution_to_change_in_inflation"
+        else:
+            pq.analysis = "contribution_to_inflation"
+
+    operation = "weighted" if pq.analysis in {
+        "core_inflation",
+        "contribution_to_inflation",
+        "contribution_to_change_in_inflation",
+    } else None
+    if operation is None:
+        if re.search(r"\b(?:rank|ranking|top|highest|lowest)\b", t):
+            operation = "rank"
+        elif pq.threshold is not None:
+            operation = "threshold"
+        elif re.search(r"\b(?:count|how many)\b", t) \
+                and re.search(r"\b(?:each|per|by|distinct)\b", t):
+            operation = "group_count"
+        elif len(pq.category_codes) > 1 and re.search(
+            r"\bquarters\b|\bq[1-4]\s*(?:-|to|through)\s*q[1-4]\b",
+            normalized,
+        ):
+            operation = "period_aggregate"
+        elif re.search(
+            r"\b(?:compare|versus|vs\.?|difference|spread|gap|higher than|"
+            r"lower than|exceed\w*|surpass\w*|outperform\w*|beat\w*|above|below|"
+            r"greater than|less than)\b",
+            t,
+        ):
+            operation = "compare"
+        elif re.search(r"\b(?:average|mean|aggregate)\b", t) \
+                and re.search(r"\b(?:quarter|month|year|period)\b", t):
+            operation = "period_aggregate"
+        elif re.search(
+            r"\b(?:series|monthly|quarterly|trend|over time|from .+ to|"
+            r"through|between .+ and)\b",
+            t,
+        ) or pq.intent == "TREND":
+            operation = "series"
+
+    if operation:
+        filters: dict[str, object] = {}
+        dimensions: dict[str, object] = {}
+        if pq.period_code and operation not in ("series", "period_aggregate"):
+            filters["period_code"] = pq.period_code
+        if pq.period_start:
+            filters["period_start"] = pq.period_start
+        if pq.period_end:
+            filters["period_end"] = pq.period_end
+        if operation not in ("group_count", "threshold") and pq.category_code:
+            filters["category_code"] = pq.category_code
+        if operation in ("series", "period_aggregate") and len(pq.category_codes) > 1:
+            filters.pop("category_code", None)
+            filters["category_codes"] = list(pq.category_codes)
+
+        national_reference = bool(re.search(
+            r"\b(?:all india|all-india|national|nationwide)\b", t))
+        if operation == "compare" and national_reference and re.search(
+            r"\b(?:exceed\w*|surpass\w*|outperform\w*|beat\w*|higher than|"
+            r"lower than|greater than|less than|above|below)\b",
+            t,
+        ):
+            filters["reference_geography"] = "ALL_INDIA"
+        if operation not in ("group_count",) and not (
+                operation == "rank" and re.search(
+                    r"\b(?:states?|union territories|regions?)\b", t)
+                or operation == "compare" and filters.get("reference_geography")):
+            if len(pq.geography_codes) > 1:
+                filters["geography_codes"] = list(pq.geography_codes)
+            elif geos_found:
+                filters["geography_code"] = pq.geography_code
+
+        sector_mentions = []
+        for sector, patterns in SECTOR_ALIASES.items():
+            for pattern in patterns:
+                sector_mentions.extend(
+                    (match.start(), sector) for match in re.finditer(pattern, t)
+                )
+        mentioned_sectors = []
+        for _, sector in sorted(sector_mentions):
+            if sector not in mentioned_sectors:
+                mentioned_sectors.append(sector)
+        if len(mentioned_sectors) == 1 and operation not in ("group_count",):
+            dimensions["sector"] = mentioned_sectors[0]
+
+        group_by: str | list[str] | None = None
+        aggregation = None
+        comparator = None
+        if operation == "rank":
+            group_by = "geography"
+            aggregation = "mean"
+            if pq.top_n is not None:
+                filters["limit"] = pq.top_n
+            if re.search(r"\b(?:states?|union territories)\b", t):
+                filters["geography_level"] = "state"
+        elif operation == "compare":
+            if len(mentioned_sectors) > 1 and re.search(r"\bdivision", t):
+                group_by = ["category", "sector"]
+                filters["comparison_values"] = mentioned_sectors
+                filters["category_level"] = "division"
+                filters.pop("category_code", None)
+            elif len(mentioned_sectors) > 1:
+                group_by = "sector"
+                filters["comparison_values"] = mentioned_sectors
+            else:
+                group_by = "geography"
+            aggregation = "mean"
+            if filters.get("reference_geography"):
+                if re.search(r"\b(?:below|lower than|less than)\b", t):
+                    comparator = "lt"
+                else:
+                    comparator = "gt"
+        elif operation == "series":
+            group_dimensions = []
+            if len(pq.geography_codes) > 1:
+                group_dimensions.append("geography")
+            if len(pq.category_codes) > 1 or re.search(r"\b(?:each|per)\s+division\b", t):
+                group_dimensions.append("category")
+            group_dimensions.append("period")
+            group_by = group_dimensions if len(group_dimensions) > 1 else "period"
+            aggregation = "mean"
+        elif operation == "threshold":
+            group_by = "observation"
+            comparator = "gt"
+            if pq.level_filter:
+                filters["category_level"] = pq.level_filter
+            if pq.category_code:
+                filters["category_parent"] = pq.category_code
+        elif operation == "group_count":
+            group_by = "parent"
+            level_matches = []
+            level_patterns = {
+                "sub_class": r"\bsub[\s-]?classes?\b",
+                "division": r"\bdivisions?\b",
+                "group": r"\bgroups?\b",
+                "class": r"\bclasses\b",
+                "item": r"\bitems?\b",
+            }
+            for level, pattern in level_patterns.items():
+                level_matches.extend(
+                    (match.start(), level) for match in re.finditer(pattern, t)
+                )
+            ordered_levels = [level for _, level in sorted(level_matches)]
+            if len(ordered_levels) > 1:
+                filters["parent_level"] = ordered_levels[-1]
+                filters["child_level"] = ordered_levels[0]
+        elif operation == "period_aggregate":
+            period_dimension = (
+                "quarter" if re.search(r"\bquarters?\b|\bq[1-4]\b", t)
+                else "year" if re.search(r"\byears?\b", t)
+                else "period"
+            )
+            group_by = (
+                ["category", period_dimension]
+                if len(pq.category_codes) > 1 else period_dimension
+            )
+            aggregation = "mean"
+        if operation == "series" and re.search(r"\b(?:show|list)\b", t):
+            pq.list_all_periods = True
+        pq.statistical_request = StatisticalRequest(
+            operation=operation,
+            dimensions=dimensions,
+            filters=filters,
+            group_by=group_by,
+            aggregation=aggregation,
+            comparator=comparator,
+            threshold=pq.threshold,
+        )
 
     # Ambiguity policy: never silently assume, but rarely block. Directional
     # questions are answered with BOTH labelled measures (published YoY
@@ -343,7 +492,11 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
     # A missing period defaults (explicitly, in the answer) to the latest
     # loaded month. Clarify only when nothing at all is specified.
     if pq.intent == "LOOKUP" and not codes and not years and pq.indicator is None \
-            and pq.category_code is None and pq.analysis is None:
+            and pq.category_code is None and pq.analysis is None \
+            and not (
+                pq.statistical_request
+                and pq.statistical_request.operation == "group_count"
+            ):
         pq.ambiguities.append("please specify a measure (e.g. CPI inflation or CPI index) and, "
                               "if you can, a period — otherwise I will use the latest loaded month")
     # (Missing period alone is NOT an ambiguity: the answer layer defaults to
@@ -358,6 +511,18 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
         r"\b(?:year[- ]over[- ]year|yoy|price\s+(?:surge|rise|increase|change|growth|trend|index))\b", t)
     if price_request and "inflation" not in t and not rate_wording:
         pq.wants_absolute_price = True
+    if pq.statistical_request and (
+        pq.wants_absolute_price
+        or (pq.intent == "HIERARCHY"
+            and pq.statistical_request.operation != "threshold")
+        or (pq.intent in ("CAUSAL_ANALYSIS", "EXPLANATION")
+            and pq.statistical_request.operation == "series"
+            and len(pq.geography_codes) <= 1 and len(pq.category_codes) <= 1)
+        or (pq.statistical_request.operation == "series"
+            and pq.period_start == pq.period_end
+            and not pq.list_all_periods)
+    ):
+        pq.statistical_request = None
 
     # generic indicator hints (planner validates against loaded catalogue)
     if "rain" in t:

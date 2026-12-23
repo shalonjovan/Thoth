@@ -119,7 +119,7 @@ class Geography(Base):
 class TimePeriod(Base):
     __tablename__ = "time_period"
     period_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_id)
-    code: Mapped[str] = mapped_column(String(32), unique=True, index=True)  # 2026-10
+    code: Mapped[str] = mapped_column(String(32), unique=True, index=True)  # 2038-04
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
     frequency: Mapped[str] = mapped_column(String(32), default="monthly")

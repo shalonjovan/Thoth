@@ -24,10 +24,10 @@ def _seed(session):
     session.add_all([src]); session.flush()
     ds.source_id = src.source_id
     session.add(ds); session.flush()
-    ind = Indicator(code="CPI_INDEX", name="CPI Index", unit_code="index_points", base_year=2024)
+    ind = Indicator(code="TEST_INDEX", name="Test index", unit_code="index_points")
     unit = Unit(code="index_points", label="Index points", dimension="index_points", symbol="idx")
-    geo = Geography(code="IN", name="All India", level="country")
-    per = TimePeriod(code="2026-10", start_date=date(2026, 10, 1), end_date=date(2026, 10, 31), label="Oct 2026")
+    geo = Geography(code="TEST_GEO", name="Test geography", level="country")
+    per = TimePeriod(code="2033-04", start_date=date(2033, 4, 1), end_date=date(2033, 4, 30), label="2033-04")
     session.add_all([ind, unit, geo, per]); session.flush()
     return ds, ind, geo, per
 
@@ -35,26 +35,26 @@ def _seed(session):
 def test_round_trip_and_vintage_supersede_not_erase(session):
     ds, ind, geo, per = _seed(session)
     r1 = DatasetRelease(dataset_id=ds.dataset_id, source_release_id="rel-prov",
-                        publication_date=date(2026, 11, 12), release_status=ReleaseStatus.provisional,
+                        publication_date=date(2033, 5, 12), release_status=ReleaseStatus.provisional,
                         state=PublicationState.published)
     r2 = DatasetRelease(dataset_id=ds.dataset_id, source_release_id="rel-final",
-                        publication_date=date(2026, 12, 14), release_status=ReleaseStatus.final,
+                        publication_date=date(2033, 6, 14), release_status=ReleaseStatus.final,
                         revision_of=None, state=PublicationState.published)
     session.add_all([r1, r2]); session.flush()
     session.add(Observation(release_id=r1.release_id, indicator_id=ind.indicator_id,
                             geography_id=geo.code, period_id=per.period_id,
-                            value_numeric=110.05, unit_code="index_points",
-                            category_code="GEN", dimensions={"sector": "Combined"}))
+                            value_numeric=14.2, unit_code="index_points",
+                            category_code="TOTAL", dimensions={"sector": "Combined"}))
     session.add(Observation(release_id=r2.release_id, indicator_id=ind.indicator_id,
                             geography_id=geo.code, period_id=per.period_id,
-                            value_numeric=110.10, unit_code="index_points",
-                            category_code="GEN", dimensions={"sector": "Combined"}))
+                            value_numeric=14.7, unit_code="index_points",
+                            category_code="TOTAL", dimensions={"sector": "Combined"}))
     session.commit()
     latest = latest_observations(session, dataset_code="mospi_cpi")
-    assert len(latest) == 1 and latest[0].value_numeric == 110.10  # final supersedes in current view
+    assert len(latest) == 1 and latest[0].value_numeric == 14.7  # final supersedes in current view
     # ...but the provisional vintage is preserved, and an as-of view before Dec sees only it
     assert session.query(Observation).count() == 2
-    assert as_of_release_ids(session, date(2026, 11, 30)) == [r1.release_id]
+    assert as_of_release_ids(session, date(2033, 5, 30)) == [r1.release_id]
 
 
 def test_missing_is_not_zero(session):

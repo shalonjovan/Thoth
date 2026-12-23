@@ -1,0 +1,126 @@
+{
+  "dataset_code": "mospi_cpi",
+  "base_year": 2024,
+  "price_reference_period": "2024=100",
+  "weight_reference_period": "HCES 2023-24",
+  "geography": "All India",
+  "sector_coverage": [
+    "Rural",
+    "Urban",
+    "Combined"
+  ],
+  "source": {
+    "publisher": "Ministry of Statistics and Programme Implementation (MoSPI), Government of India",
+    "publication": "CPI 2024 Series Expert Group Report, Annexure 5.3",
+    "version": "CPI 2024 Series (base year 2024=100; Current series)",
+    "annexure": "Annexure 5.3a",
+    "annexure_title": "Annexure 5.3a — All India Division Wise Weights",
+    "source_url": "https://www.mospi.gov.in/uploads/documents/documents/1769670534541-Export_report_CPI.pdf",
+    "linked_workbook_url": "https://www.mospi.gov.in/uploads/documents/documents/1769670019171-Annex_5.3.xlsx",
+    "faq_url": "https://mospi.gov.in/uploads/documents/documents/1770891066052-Annexure_V.pdf",
+    "workbook_sha256": "cae0f770cdace596929a1ccb89d2b4bca15c573accf9fa06a17222ce2be9b80d"
+  },
+  "provenance": {
+    "licence": "Government of India / MoSPI official publication; no explicit redistribution licence is stated in the cited report or workbook — verify terms at source before redistribution",
+    "verification": "Values transcribed verbatim from the official Annexure 5.3a sheet in Annex_5.3.xlsx linked from the MoSPI CPI 2024 Expert Group Report; verified that Combined equals Rural + Urban per division and Combined sums to 100.",
+    "scope": "All-India division-level CPI 2024 weights only; state-sector weights (Annexure 5.3c) and group weights (Annexure 5.3b) are not included in this registry entry."
+  },
+  "divisions": {
+    "01": {
+      "name": "Food and beverages",
+      "weights": {
+        "Rural": 23.266835496803317,
+        "Urban": 13.486270813297541,
+        "Combined": 36.753106310100868
+      }
+    },
+    "02": {
+      "name": "Paan, tobacco and intoxicants",
+      "weights": {
+        "Rural": 2.0690504989010594,
+        "Urban": 0.92040084854696547,
+        "Combined": 2.9894513474480253
+      }
+    },
+    "03": {
+      "name": "Clothing and footwear",
+      "weights": {
+        "Rural": 3.9475118262976383,
+        "Urban": 2.4357453214647005,
+        "Combined": 6.3832571477623388
+      }
+    },
+    "04": {
+      "name": "Housing, water, electricity, gas and other fuels",
+      "weights": {
+        "Rural": 6.5195192128156654,
+        "Urban": 11.145053475527304,
+        "Combined": 17.664572688342965
+      }
+    },
+    "05": {
+      "name": "Furnishings, household equipment and routine household maintenance",
+      "weights": {
+        "Rural": 2.5541028797596472,
+        "Urban": 1.9152903262797092,
+        "Combined": 4.4693932060393564
+      }
+    },
+    "06": {
+      "name": "Health",
+      "weights": {
+        "Rural": 3.7484915453549057,
+        "Urban": 2.3517718073707403,
+        "Combined": 6.1002633527256469
+      }
+    },
+    "07": {
+      "name": "Transport",
+      "weights": {
+        "Rural": 4.7905873148584428,
+        "Urban": 4.0055260767040002,
+        "Combined": 8.7961133915624448
+      }
+    },
+    "08": {
+      "name": "Information and communication",
+      "weights": {
+        "Rural": 2.0211533908802557,
+        "Urban": 1.5882850780778015,
+        "Combined": 3.6094384689580576
+      }
+    },
+    "09": {
+      "name": "Recreation, sport and culture",
+      "weights": {
+        "Rural": 0.75335809155562394,
+        "Urban": 0.76245668355866225,
+        "Combined": 1.5158147751142863
+      }
+    },
+    "10": {
+      "name": "Education services",
+      "weights": {
+        "Rural": 1.3203769111713803,
+        "Urban": 2.0129318992156646,
+        "Combined": 3.3333088103870439
+      }
+    },
+    "11": {
+      "name": "Restaurants and accommodation services",
+      "weights": {
+        "Rural": 1.5742595221755891,
+        "Urban": 1.7732608307912843,
+        "Combined": 3.3475203529668733
+      }
+    },
+    "13": {
+      "name": "Personal care, social protection and miscellaneous goods and services",
+      "weights": {
+        "Rural": 2.8539589324327408,
+        "Urban": 2.1838012161590492,
+        "Combined": 5.03776014859179
+      }
+    }
+  }
+}

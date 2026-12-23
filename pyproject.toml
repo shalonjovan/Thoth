@@ -27,5 +27,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 "thoth" = ["py.typed"]
 "thoth.api" = ["static/*.html", "static/*.css", "static/*.js", "static/*.svg"]
+
+[tool.setuptools.data-files]
+"configs/weights" = ["configs/weights/mospi_cpi_2024_division_weights.json"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]

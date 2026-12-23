@@ -14,12 +14,12 @@ def client():
     # fixture mode) + recorded real IMD TN aggregation + demo graph build
     from thoth.canonical.store import session_factory as _sf
     from thoth.layer1.cli import ingest_all as _ingest
-    from thoth.evals.runner import seed_recorded_tn_imd as _seed_tn
     from thoth.layer2.graph.build import build_graph as _build_graph
+    from tests.support.recorded_data import seed_recorded_tn_imd
     _s = _sf()()
     try:
         _ingest(_s, live=False)
-        _seed_tn(_s)
+        seed_recorded_tn_imd(_s)
         _build_graph(_s)
     finally:
         _s.close()

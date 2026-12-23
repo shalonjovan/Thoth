@@ -35,6 +35,15 @@ class TypedPlan(BaseModel):
 
 
 def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
+    request = parsed.statistical_request
+    query_geography = parsed.geography_code
+    if request and (
+        request.operation == "group_count"
+        or (request.operation == "rank" and request.group_by == "geography")
+        or (request.operation == "compare"
+            and request.filters.get("reference_geography"))
+    ):
+        query_geography = None
     plan = TypedPlan(intent=parsed.intent, indicator=parsed.indicator,
                      measurement=parsed.measurement, category_code=parsed.category_code,
                      geography_code=parsed.geography_code, sector=parsed.sector,
@@ -78,7 +87,7 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
         return s
     best = None  # (score, dataset_entry, indicator_code)
     for c in catalogue:
-        if not _covers(c, parsed.geography_code, parsed.period_start):
+        if not _covers(c, query_geography, parsed.period_start):
             continue
         for det in c.get("indicator_details") or []:
             sc = _ind_score(det)
@@ -145,6 +154,9 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
     # whatever dataset happens to be primary (e.g. GDP/temperature -> CPI).
     _graph_meta = parsed.intent in ("CAUSAL_ANALYSIS", "EXPLANATION") and any(
         k in qtext for k in ("graph", "evidence", "relationship", "scope", "supported"))
+    _hierarchy_operation = bool(
+        request and request.operation == "group_count"
+    )
     _no_match = (
         (best is None or best[0] == 0)
         and parsed.indicator is None
@@ -152,6 +164,7 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
         and parsed.category_code in (None, "GEN")
         and not any(k in qtext for k in ("cpi", "inflation", "index"))
         and parsed.intent not in ("METHODOLOGY", "AVAILABILITY", "HIERARCHY", "DATA_QUALITY")
+        and not _hierarchy_operation
         and not _graph_meta  # questions ABOUT the graph/evidence are answerable from the loaded graph
     )
     if _no_match:
@@ -166,7 +179,8 @@ def plan_query(parsed: ParsedQuery, catalogue: list[dict]) -> TypedPlan:
 
     # availability / gap detection against the catalogue (latest view)
     cpi = next((c for c in catalogue if c["dataset_code"] == plan.primary_dataset), None)
-    if cpi and parsed.intent not in ("METHODOLOGY", "DATA_QUALITY", "AVAILABILITY"):
+    if cpi and parsed.intent not in ("METHODOLOGY", "DATA_QUALITY", "AVAILABILITY") \
+            and query_geography is not None:
         geos = set(cpi.get("geographies") or [])
         for g in [parsed.geography_code] + ([parsed.comparison_geography] if parsed.comparison_geography else []):
             if g and g not in geos:

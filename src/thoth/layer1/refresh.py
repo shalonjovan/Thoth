@@ -15,17 +15,6 @@ def _prev_month(today: date) -> str:
     return f"{y:04d}-{m:02d}"
 
 
-def slices_until(today: date):
-    """Monthly (state=1, sector=3) slices Jan-2025 .. last completed month."""
-    out = []
-    y, m = 2025, 1
-    end = _prev_month(today)
-    while f"{y:04d}-{m:02d}" <= end:
-        out.append((1, 3, y, m))
-        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
-    return out
-
-
 class RefreshService:
     def __init__(self, session: Session):
         self.session = session

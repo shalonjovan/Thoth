@@ -40,6 +40,8 @@ class SourceSpec(BaseModel):
     endpoint: str = ""
     method: str = "GET"
     params: dict = Field(default_factory=dict)
+    source_dimensions: dict[str, dict[str, int]] = Field(default_factory=dict)
+    default_source_dimensions: dict[str, str] = Field(default_factory=dict)
     pagination: dict = Field(default_factory=dict)  # {param, page_size, total_pages_key}
     rate_limit_per_sec: float = 2.0
     retries: int = 3

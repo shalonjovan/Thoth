@@ -70,7 +70,7 @@ def test_staged_release_invisible_until_approved():
         obs = find_observation(s, dataset_code="mospi_cpi", indicator_code="CPI_INDEX",
                                geography_code="ALL_INDIA", period_code="2026-10",
                                category_code="GEN", sector="Combined")
-        assert obs is not None and obs.value_numeric == pytest.approx(110.05)
+        assert obs is not None and obs.release_id == rel.release_id
     finally:
         s.close()
 

@@ -45,7 +45,13 @@ class FakeClient:
                        "labels_preserved": True, "overall_ok": self.evaluator_ok}
             return {"content": json.dumps(verdict), "reasoning_details": []}
         if "answer-writing agent" in system:
-            text = self.rewrite_text or "In Tamil Nadu, CPI inflation was 7.29% in October 2026 (provisional)."
+            evidence = json.loads(last.split("\nEvidence:\n", 1)[1])
+            observations = evidence.get("observations") or []
+            value = observations[0]["value"] if observations else None
+            text = self.rewrite_text or (
+                f"In Tamil Nadu, CPI inflation was {value:.2f}% in October 2026 (provisional)."
+                if value is not None else "No source observation was available."
+            )
             return {"content": text, "reasoning_details": [{"type": "reasoning.encrypted", "data": "y"}]}
         raise AssertionError(f"unexpected agent call: {system[:60]}")
 
@@ -64,11 +70,21 @@ def session():
 Q = "What was the CPI inflation for Tamil Nadu, Combined sector, in October 2026?"
 
 
+def _recorded_answer_value(session):
+    from thoth.layer1.catalogue import find_observation
+    observation = find_observation(
+        session, dataset_code="mospi_cpi", indicator_code="CPI_INFLATION_YOY",
+        geography_code="TAMIL_NADU", period_code="2026-10",
+        category_code="GEN", sector="Combined")
+    assert observation is not None
+    return f"{observation.value_numeric:.2f}"
+
+
 def test_agent_happy_path_understand_answer_evaluate(session):
     fake = FakeClient()
     r = ask(session, Q, {"agent": True, "_agent_client": fake})
     assert r["status"] == "ANSWERED", r["answer"]
-    assert r["answer"].startswith("In Tamil Nadu, CPI inflation was 7.29%")
+    assert r["answer"].startswith(f"In Tamil Nadu, CPI inflation was {_recorded_answer_value(session)}%")
     trace = r["evidence_bundle"]["agent_trace"]
     steps = [t["step"] for t in trace]
     assert steps[:2] == ["understand", "answer"] or "understand" in steps
@@ -80,7 +96,7 @@ def test_agent_bad_period_rejected_by_sanity(session):
     fake = FakeClient(understand_period="2030-05")
     r = ask(session, Q, {"agent": True, "_agent_client": fake})
     assert r["status"] == "ANSWERED"
-    assert "7.29" in r["answer"]  # deterministic period (2026-10) retained
+    assert _recorded_answer_value(session) in r["answer"]
     notes = str(r["evidence_bundle"]["agent_trace"])
     assert "rejected" in notes
 
@@ -88,7 +104,7 @@ def test_agent_bad_period_rejected_by_sanity(session):
 def test_agent_understand_failure_falls_back(session):
     fake = FakeClient(fail_understand=True)
     r = ask(session, Q, {"agent": True, "_agent_client": fake})
-    assert r["status"] == "ANSWERED" and "7.29" in r["answer"]
+    assert r["status"] == "ANSWERED" and _recorded_answer_value(session) in r["answer"]
     assert any(t["step"] == "understand" and not t["ok"] for t in r["evidence_bundle"]["agent_trace"])
 
 
@@ -97,7 +113,8 @@ def test_evaluator_rejection_keeps_deterministic_draft(session):
     r = ask(session, Q, {"agent": True, "_agent_client": fake})
     assert r["status"] == "ANSWERED"
     assert "In simple terms" in r["answer"]  # deterministic draft (with explainer), not the rewrite
-    assert not r["answer"].startswith("In Tamil Nadu, CPI inflation was 7.29% in October 2026 (provisional).")
+    assert not r["answer"].startswith(
+        f"In Tamil Nadu, CPI inflation was {_recorded_answer_value(session)}% in October 2026 (provisional).")
 
 
 def test_invented_number_in_rewrite_rejected(session):
@@ -105,7 +122,7 @@ def test_invented_number_in_rewrite_rejected(session):
     r = ask(session, Q, {"agent": True, "_agent_client": fake})
     assert r["status"] == "ANSWERED"
     assert "99.99" not in r["answer"]
-    assert "7.29" in r["answer"]
+    assert _recorded_answer_value(session) in r["answer"]
 
 
 def test_agent_allowed_numbers_include_integers_from_draft(session):
@@ -179,7 +196,7 @@ def test_custom_agent_trace_evaluator_rejection(session):
     assert "accept" not in steps
     assert steps[-2:] == ["evaluate", "evaluate_fallback"]
     answer = _agent_step(r, "answer")
-    assert "7.29%" in answer["detail"]["text"]
+    assert f'{_recorded_answer_value(session)}%' in answer["detail"]["text"]
     fallback = _agent_step(r, "evaluate_fallback")
     assert "evaluator rejected" in fallback["detail"]
 

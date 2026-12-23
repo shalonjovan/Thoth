@@ -5,25 +5,56 @@ by (state, sector) so each release is one geography-sector series.
 """
 from __future__ import annotations
 
-import json
-
+import argparse
 from thoth.canonical.store import session_factory
 from thoth.layer1.connectors.mospi_cpi import MospiCpiConnector
 from thoth.layer1.ingestion import IngestionService
 from thoth.registry.spec import load_specs
 
-MONTHS = [(2025, m) for m in range(1, 13)] + [(2026, m) for m in range(1, 11)]
-GROUPS = [(s, sec) for s in range(1, 38) for sec in (1, 2, 3)]
+
+def plan_slices(*, start_period=None, end_period=None, coverage_end=None, spec=None):
+    spec = spec or {
+        item.dataset_code: item
+        for item in load_specs("configs/sources")
+    }["mospi_cpi"]
+    from thoth.layer1.connectors.mospi_cpi import live_slices
+    return live_slices(
+        spec,
+        broad=True,
+        start_period=start_period,
+        end_period=end_period,
+        coverage_end=coverage_end,
+    )
 
 
-def main():
+def groups_from_slices(slices):
+    return sorted({(state, sector) for state, sector, _, _ in slices})
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--from-period", dest="start_period", metavar="YYYY-MM")
+    parser.add_argument("--through-period", dest="end_period", metavar="YYYY-MM")
+    parser.add_argument("--coverage-end", metavar="YYYY-MM")
+    parser.add_argument("--cache-dir", default="data/cache")
+    parser.add_argument("--db", default=None)
+    args = parser.parse_args(argv)
     spec = {s.dataset_code: s for s in load_specs("configs/sources")}["mospi_cpi"]
-    session = session_factory()()
+    slices_to_ingest = plan_slices(
+        start_period=args.start_period,
+        end_period=args.end_period,
+        coverage_end=args.coverage_end,
+        spec=spec,
+    )
+    session = session_factory(args.db)()
     svc = IngestionService(session, raw_dir="data/raw")
-    groups = GROUPS
-    conn = MospiCpiConnector(cache_dir="data/cache")
+    groups = groups_from_slices(slices_to_ingest)
+    conn = MospiCpiConnector(cache_dir=args.cache_dir)
     for (state, sector) in groups:
-        slices = [(state, sector, y, m) for (y, m) in MONTHS]
+        slices = [
+            sl for sl in slices_to_ingest
+            if sl[0] == state and sl[1] == sector
+        ]
         run = svc.run(spec, conn, params={"slices": slices})
         print(f"state={state} sector={sector}: {run.status} fetched={run.fetched} "
               f"accepted={run.accepted} rejected={run.rejected}", flush=True)

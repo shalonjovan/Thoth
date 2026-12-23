@@ -85,8 +85,7 @@ def _execute(job: Job, factory: sessionmaker) -> dict:
             from thoth.layer1.cli import _specs
             from thoth.layer1.connectors.factory import make_connector
             from thoth.layer1.ingestion import IngestionService
-            from thoth.layer1.refresh import slices_until
-            from datetime import date as _date
+            from thoth.layer1.cli import _mospi_live_params
             specs = _specs()
             code = p["dataset_code"]
             if code not in specs:
@@ -95,7 +94,16 @@ def _execute(job: Job, factory: sessionmaker) -> dict:
             if not spec.endpoint:
                 raise ValueError(f"dataset {code} has no verified endpoint configured")
             conn = make_connector(spec, live=bool(p.get("live", True)))
-            params = {"slices": slices_until(_date.today())} if spec.access_method == "api" and p.get("live", True) else {}
+            params = {}
+            if spec.access_method == "api" and p.get("live", True) and code == "mospi_cpi":
+                params = _mospi_live_params(
+                    s,
+                    broad=bool(p.get("broad")),
+                    start_period=p.get("start_period"),
+                    end_period=p.get("end_period"),
+                    geography_codes=p.get("geography_codes"),
+                    sector_names=p.get("sector_names"),
+                )
             run = IngestionService(s, raw_dir="data/raw").run(
                 spec, conn, params=params, operator=p.get("operator", "job"),
                 publish=bool(p.get("publish", True)))
