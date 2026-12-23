@@ -21,6 +21,7 @@ from thoth.layer3 import statistics as stats
 from thoth.layer3.history import record_question_run
 from thoth.layer3.llm import phraser
 from thoth.layer3.planning import plan_query
+from thoth.layer3.query_normalize import parse_int
 from thoth.layer3.trace import TraceRecorder, attach, merge_agent_trace
 from thoth.layer3.understanding import parse_question
 from thoth.layer3.validation import validate_claims
@@ -69,6 +70,141 @@ def _latest_period(session: Session, dataset_code: str, geography_code: str = "A
     rows = series(session, dataset_code=dataset_code, indicator_code=indicator_code,
                   geography_code=geography_code, category_code=category_code, sector=sector)
     return rows[-1]["period_code"] if rows else None
+
+
+def _resolve_relative_period(session: Session, parsed, dataset_code: str | None,
+                             indicator_code: str | None) -> str | None:
+    """Resolve a relative period phrase against loaded data for the parsed
+    slice. Mutates parsed.period_start/end/code and returns a transparent note,
+    or None when no loaded occurrence exists (caller must abstain, never guess)."""
+    rp = getattr(parsed, "relative_period", None)
+    if not rp or not dataset_code or not indicator_code:
+        return None
+    cats_present = dataset_categories(session, dataset_code, indicator_code,
+                                      parsed.geography_code)
+    if parsed.category_code and parsed.category_code in cats_present:
+        cat = parsed.category_code
+    elif "GEN" in cats_present:
+        cat = "GEN"
+    elif cats_present:
+        cat = cats_present[0]
+    else:
+        cat = parsed.category_code or "GEN"
+    sectors_present = dataset_sectors(session, dataset_code, indicator_code,
+                                      parsed.geography_code)
+    if parsed.sector in sectors_present:
+        sec = parsed.sector
+    elif sectors_present:
+        sec = next((s for s in sectors_present if s), sectors_present[0])
+    else:
+        sec = parsed.sector
+    rows = series(session, dataset_code=dataset_code, indicator_code=indicator_code,
+                  geography_code=parsed.geography_code, category_code=cat, sector=sec)
+    if not rows and indicator_code == "CPI_INFLATION_YOY":
+        rows = series(session, dataset_code=dataset_code, indicator_code="CPI_INDEX",
+                      geography_code=parsed.geography_code, category_code=cat, sector=sec)
+    periods = sorted({r["period_code"] for r in rows
+                      if r.get("period_code") and len(r["period_code"]) == 7})
+    if not periods:
+        return None
+    period_set = set(periods)
+    kind, _, arg = rp.partition(":")
+    start = end = None
+    requested = None
+    if kind == "latest":
+        n = parse_int(arg) or 1
+        n = max(1, n)
+        requested = n
+        end = periods[-1]
+        start = periods[-n] if n <= len(periods) else periods[0]
+    elif kind == "month":
+        m = parse_int(arg)
+        if m is None:
+            return None
+        matches = [p for p in periods if int(p[5:7]) == m]
+        if not matches:
+            return None
+        start = end = matches[-1]
+    elif kind == "months":
+        a_str, sep, b_str = arg.partition("-")
+        a, b = parse_int(a_str), parse_int(b_str)
+        if not sep or a is None or b is None or not (1 <= a <= 12 and 1 <= b <= 12):
+            return None
+        if a <= b:
+            cands = [p for p in periods if a <= int(p[5:7]) <= b]
+            if not cands:
+                return None
+            year = int(cands[-1][:4])
+            window = [p for p in cands if p.startswith(f"{year}-")]
+            exact_start, exact_end = f"{year}-{a:02d}", f"{year}-{b:02d}"
+            if exact_start in period_set and exact_end in period_set:
+                start, end = exact_start, exact_end
+            else:
+                # Only claim the months actually loaded in that window.
+                start, end = min(window), max(window)
+        else:
+            end_matches = [p for p in periods if int(p[5:7]) == b]
+            if not end_matches:
+                return None
+            end_candidate = end_matches[-1]
+            end_year = int(end_candidate[:4])
+            start_candidate = f"{end_year - 1}-{a:02d}"
+            if start_candidate not in period_set:
+                start_matches = [p for p in periods if int(p[5:7]) == a]
+                if not start_matches:
+                    return None
+                start_candidate = start_matches[-1]
+                end_year = int(start_candidate[:4]) + 1
+                end_candidate = f"{end_year}-{b:02d}"
+                if end_candidate not in period_set:
+                    return None
+            start, end = start_candidate, end_candidate
+    elif kind == "quarter":
+        a_str, sep, b_str = arg.partition("-")
+        qa = parse_int(a_str)
+        qb = parse_int(b_str) if sep else qa
+        if qa is None or qb is None or not (1 <= qa <= 4 and 1 <= qb <= 4) or qb < qa:
+            return None
+        lo, hi = (qa - 1) * 3 + 1, qb * 3
+        cands = [p for p in periods if lo <= int(p[5:7]) <= hi]
+        if not cands:
+            return None
+        year = int(cands[-1][:4])
+        window = [p for p in cands if p.startswith(f"{year}-")]
+        exact_start, exact_end = f"{year}-{lo:02d}", f"{year}-{hi:02d}"
+        if exact_start in period_set and exact_end in period_set:
+            start, end = exact_start, exact_end
+        else:
+            start, end = min(window), max(window)
+    elif kind == "ytd":
+        year = periods[-1][:4]
+        window = [p for p in periods if p.startswith(f"{year}-")]
+        if not window:
+            return None
+        start, end = min(window), max(window)
+    elif kind == "prev-year":
+        year = int(periods[-1][:4]) - 1
+        window = [p for p in periods if p.startswith(f"{year}-")]
+        if not window:
+            return None
+        start, end = min(window), max(window)
+    else:
+        return None
+    if not start or not end:
+        return None
+    parsed.period_start, parsed.period_end = start, end
+    parsed.period_code = end
+    if start != end and parsed.intent == "LOOKUP":
+        parsed.intent = "TREND"
+    if start == end:
+        return (f"Relative period resolved against the latest loaded data for this "
+                f"selection: {start} (latest loaded occurrence).")
+    if kind == "latest" and requested and requested > len(periods):
+        return (f"Relative period resolved against the latest loaded data for this "
+                f"selection: requested last {requested} months, only {len(periods)} "
+                f"loaded, showing {start} to {end}.")
+    return (f"Relative period resolved against the latest loaded data for this "
+            f"selection: {start} to {end}.")
 
 
 def _resolve_category(session: Session, question: str, parsed) -> str | None:
@@ -582,15 +718,28 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
     tr.add("layer3", "question", "Question received", detail={"question": question})
     parsed = parsed_override or parse_question(question, context)
     parsed.category_code = _resolve_category(session, question, parsed)
+    cat = catalogue(session)
+    plan = plan_query(parsed, cat)
+    relative_note = ""
+    relative_error = None
+    if getattr(parsed, "relative_period", None):
+        resolved_note = _resolve_relative_period(
+            session, parsed, plan.primary_dataset, plan.indicator_code or parsed.indicator)
+        if resolved_note is None:
+            relative_error = (
+                f"relative period '{parsed.relative_period}' has no loaded occurrence "
+                "for the selected slice; no value will be guessed")
+        else:
+            relative_note = resolved_note
+            plan = plan_query(parsed, cat)
     tr.add("layer3", "understood", "Question understood",
            detail={"intent": parsed.intent, "measurement": parsed.measurement,
                    "indicator": parsed.indicator, "geography": parsed.geography_code,
                    "category": parsed.category_code, "sector": parsed.sector,
                    "period_start": parsed.period_start, "period_end": parsed.period_end,
+                   "relative_period": getattr(parsed, "relative_period", None),
                    "ambiguities": getattr(parsed, "ambiguities", [])},
            refs={"geography": parsed.geography_code, "category": parsed.category_code})
-    cat = catalogue(session)
-    plan = plan_query(parsed, cat)
     tr.add("layer3", "plan", "Plan constructed",
            detail={"intent": plan.intent, "primary_dataset": plan.primary_dataset,
                    "indicator": plan.indicator_code, "operations": plan.operations,
@@ -601,6 +750,11 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
     DS = plan.primary_dataset or "mospi_cpi"  # fallback only when catalogue is empty
     base = {"question": question, "parsed_query": parsed.model_dump(),
             "plan": plan.model_dump(), "evidence_bundle": {"context": _ctx(session, plan)}}
+    if relative_error:
+        return {**base, "status": "ABSTAIN",
+                "answer": f"I cannot answer from the loaded data: {relative_error}.",
+                "evidence_bundle": {**base["evidence_bundle"],
+                                    "reason": "relative_period_unresolved"}}
 
     # 1) methodology needs no data
     if plan.intent == "METHODOLOGY" and not parsed.analysis:
@@ -837,7 +991,7 @@ def _deterministic_core_impl(session: Session, question: str, context: dict | No
                                     "claim_validation": validate_claims(text_h, [], [])}}
 
     # 4c) no period specified -> latest loaded month, stated explicitly (never silent)
-    period_note = ""
+    period_note = relative_note
     if not parsed.period_start and plan.intent in ("LOOKUP", "TREND", "COMPARISON", "EXPLANATION", "CAUSAL_ANALYSIS"):
         latest = _latest_period(session, DS, geo, sec_f, indicator_code=ind, category_code=cat_code)
         if latest:

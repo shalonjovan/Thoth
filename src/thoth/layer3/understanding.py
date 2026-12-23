@@ -12,9 +12,20 @@ from pydantic import BaseModel, Field
 
 from thoth.canonical.constants import MONTH_TO_NUM as MONTHS
 from thoth.canonical.geographies import TEXT_ALIASES
+from thoth.layer3.query_normalize import (
+    NUMBER_TOKEN_RE, normalize_question, parse_int, parse_number,
+)
 
 # longest alias first so "nct of delhi" beats "delhi", "uttar pradesh" beats "pradesh" fragments
-GEOGRAPHIES = sorted(TEXT_ALIASES.items(), key=lambda kv: -len(kv[0]))
+_ALIASES = {
+    **TEXT_ALIASES,
+    # Common older/concatenated Indian state names.
+    "orissa": "ODISHA",
+    "pondicherry": "PUDUCHERRY",
+    "uttaranchal": "UTTARAKHAND",
+    "tamilnadu": "TAMIL_NADU",
+}
+GEOGRAPHIES = sorted(_ALIASES.items(), key=lambda kv: -len(kv[0]))
 
 CATEGORIES = [("food and beverages", "01"), ("food", "01"), ("paan", "02"), ("tobacco", "02"),
               ("clothing and footwear", "03"), ("clothing", "03"), ("footwear", "03"),
@@ -26,6 +37,8 @@ CATEGORIES = [("food and beverages", "01"), ("food", "01"), ("paan", "02"), ("to
 
 # Informal/colloquial category phrases -> canonical classification codes.
 COLLOQUIAL_CATEGORIES = [
+    (r"\beating\s+out\b|\bdining\s+out\b|\brestaurants?\b|\bhotels?\b", "11",
+     "Restaurants and accommodation services"),
     (r"\bveggies?\b|\bvegetables?\b", "01.1.7",
      "Vegetables, tubers, plantains, cooking bananas and pulses"),
     (r"\bpulses?\b", "01.1.7.6", "Pulses"),
@@ -75,6 +88,7 @@ class ParsedQuery(BaseModel):
     threshold: float | None = None
     level_filter: str | None = None
     list_all_periods: bool = False
+    relative_period: str | None = None
 
 
 def _periods_in(text: str) -> list[str]:
@@ -92,7 +106,7 @@ def _periods_in(text: str) -> list[str]:
 
 def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
     ctx = context or {}
-    t = question.lower()
+    t = normalize_question(question).lower()
     pq = ParsedQuery(question=question)
 
     # intent
@@ -205,22 +219,30 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
     codes = [f"{y:04d}-{m:02d}" for _, m, y in resolved]
 
     normalized = re.sub(r"[–—−]", "-", t)
-    qm = re.search(r"\bq([1-4])\s*-\s*q([1-4])\b", normalized)
+    qm = re.search(r"\bq([1-4])\s*(?:-|to|through)\s*q([1-4])\b", normalized)
     if not qm:
         qm = re.search(r"\bq([1-4])\b", normalized)
     quarter_range = None
-    if qm and years:
+    quarter_rel = None
+    if qm:
         qs = int(qm.group(1))
-        qe = int(qm.group(2)) if qm.lastindex and qm.lastindex >= 2 and qm.group(2) else qs
-        quarter_range = (f"{years[0]:04d}-{(qs - 1) * 3 + 1:02d}",
-                         f"{years[0]:04d}-{qe * 3:02d}")
+        has_range = qm.lastindex and qm.lastindex >= 2 and qm.group(2)
+        qe = int(qm.group(2)) if has_range else qs
+        quarter_rel = f"quarter:{qs}-{qe}" if has_range else f"quarter:{qs}"
+        if years and qe >= qs:
+            quarter_range = (f"{years[0]:04d}-{(qs - 1) * 3 + 1:02d}",
+                             f"{years[0]:04d}-{qe * 3:02d}")
 
     if quarter_range:
         pq.period_start, pq.period_end = quarter_range
         pq.period_code = pq.period_end
+        if pq.intent in ("LOOKUP", "COMPARISON"):
+            pq.intent = "TREND"
     elif len(codes) >= 2:
         pq.period_start, pq.period_end = codes[0], codes[-1]
         pq.period_code = pq.period_end
+        if codes[0] != codes[-1] and pq.intent == "LOOKUP":
+            pq.intent = "TREND"
     elif len(codes) == 1:
         pq.period_code = pq.period_start = pq.period_end = codes[0]
     elif years:
@@ -230,21 +252,64 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
         pq.period_code = pq.period_end
         if pq.intent in ("LOOKUP", "COMPARISON"):
             pq.intent = "TREND"
+    else:
+        # No explicit year/month resolved: detect relative period phrases.
+        relative = None
+        lm = re.search(
+            rf"\b(?:last|past|previous|preceding|recent)\s+(?:a\s+)?"
+            rf"({NUMBER_TOKEN_RE})(?:\s+of)?\s+months?\b", t)
+        if lm:
+            n = parse_int(lm.group(1))
+            if n and n >= 1:
+                relative = f"latest:{n}"
+        if relative is None and re.search(r"\b(?:year[\s-]*to[\s-]*date|ytd)\b", t):
+            relative = "ytd"
+        if relative is None and re.search(r"\b(?:last|previous|prior)\s+year\b", t):
+            relative = "prev-year"
+        if relative is None and quarter_rel:
+            relative = quarter_rel
+        if relative is None and found:
+            ordered = sorted(found, key=lambda x: x[0])
+            distinct_nums = []
+            for _, mnum, _, _ in ordered:
+                if mnum not in distinct_nums:
+                    distinct_nums.append(mnum)
+            if len(distinct_nums) == 1:
+                relative = f"month:{distinct_nums[0]}"
+            elif len(distinct_nums) >= 2:
+                relative = f"months:{distinct_nums[0]}-{distinct_nums[-1]}"
+        if relative:
+            pq.relative_period = relative
+            if relative.startswith("latest:") and (parse_int(relative.split(":", 1)[1]) or 0) > 1 \
+                    and pq.intent == "LOOKUP":
+                pq.intent = "TREND"
+            elif relative.startswith("months:"):
+                a, _, b = relative.split(":", 1)[1].partition("-")
+                if a != b and pq.intent == "LOOKUP":
+                    pq.intent = "TREND"
+            elif relative.startswith("quarter:") and pq.intent == "LOOKUP":
+                pq.intent = "TREND"
 
     # Special deterministic analyses (derived from the query shape, without
     # calling any model). These enrich the parsed intent for the answer layer.
-    if re.search(r"\bcore\b", t) and re.search(r"\b(?:exclud\w*|excl\.?|less)\b", t):
+    _core_excl = (
+        re.search(r"\b(?:exclud\w*|excl\.?|less|minus|without)\b", t)
+        or re.search(r"\b(?:strip(?:ping|ped|s)?|remov(?:e|ing|ed)|leav(?:e|ing))\s+out\b", t)
+    )
+    if re.search(r"\bcore\b", t) and _core_excl:
         pq.analysis = "core_inflation"
-    tm = re.search(r"\btop\s+(\d+)\b", t)
-    if tm and ("state" in t or "union territor" in t) and "highest" in t:
+    tm = re.search(rf"\btop\s+({NUMBER_TOKEN_RE})\b", t)
+    top_n = parse_int(tm.group(1)) if tm else None
+    if tm and top_n and ("state" in t or "union territor" in t):
         pq.analysis = "top_n_ranking"
-        pq.top_n = int(tm.group(1))
-    if ((re.search(r"\bexceed(?:s|ed|ing)?\b", t) or "greater than" in t)
+        pq.top_n = top_n
+    if ((re.search(r"\b(?:exceed(?:s|ed|ing)?|beat(?:s|ing)?|surpass(?:es|ed|ing)?|"
+                   r"outperform(?:s|ed|ing)?|above|higher than|greater than)\b", t))
             and ("all india" in t or "all-india" in t or "national" in t)
-            and "state" in t):
+            and ("state" in t or "union territor" in t)):
         pq.analysis = "benchmark_exceedance"
     if ("division" in t and "urban" in t and "rural" in t
-            and ("difference between" in t or "spread" in t)):
+            and re.search(r"\b(?:difference|differ|spread|gap)\b", t)):
         pq.analysis = "sector_spread"
         pq.intent = "COMPARISON"
     if (re.search(r"\b(?:show|list)\b", t) and "monthly" in t
@@ -252,10 +317,13 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
         pq.analysis = "monthly_listing"
         pq.list_all_periods = True
     threshold_match = re.search(
-        r"\b(?:above|over|greater than|more than|exceeding)\s+(-?\d+(?:\.\d+)?)\s*(?:%|percent)", t)
-    if threshold_match and ("item" in t or "items" in t) and ("division" in t or "under" in t):
+        rf"\b(?:above|over|greater than|more than|exceeding)\s+"
+        rf"({NUMBER_TOKEN_RE})\s*(?:%|percent\b)", t)
+    threshold_val = parse_number(threshold_match.group(1)) if threshold_match else None
+    if threshold_match and threshold_val is not None and ("item" in t or "items" in t) \
+            and ("division" in t or "under" in t):
         pq.analysis = "leaf_item_threshold"
-        pq.threshold = float(threshold_match.group(1))
+        pq.threshold = float(threshold_val)
         pq.level_filter = "item"
     if (re.search(r"\bsub[\s-]?class(?:es)?\b", t)
             and ("how many" in t or "distinct" in t) and "division" in t):
@@ -304,6 +372,8 @@ def parse_question(question: str, context: dict | None = None) -> ParsedQuery:
     for k in ("geography_code", "category_code", "sector", "period_code"):
         if ctx.get(k):
             setattr(pq, k, ctx[k])
+    if ctx.get("period_code"):
+        pq.relative_period = None
     if ctx.get("geography_code"):
         pq.geography_codes = [ctx["geography_code"]]
     return pq
